@@ -365,6 +365,32 @@ export async function saveRegistry(projectFolder, registry) {
   return registry;
 }
 
+export async function resetLocalTables(projectFolder) {
+  const registry = await loadRegistry(projectFolder);
+  const removedCount = registry.tables.length;
+
+  for (const subDir of ["tables", "runtime"]) {
+    const dir = path.join(configRoot(projectFolder), subDir);
+    try {
+      const entries = await fs.readdir(dir);
+      for (const name of entries) {
+        if (name.endsWith(".json")) {
+          await fs.unlink(path.join(dir, name)).catch((err) => {
+            if (err?.code !== "ENOENT") throw err;
+          });
+        }
+      }
+    } catch (err) {
+      if (err?.code !== "ENOENT") throw err;
+    }
+  }
+
+  registry.tables = [];
+  registry.lastSyncedAt = "";
+  await saveRegistry(projectFolder, registry);
+  return { registry, removedCount };
+}
+
 export async function loadTable(projectFolder, tableId) {
   return readJsonSafe(tablePath(projectFolder, tableId), null);
 }

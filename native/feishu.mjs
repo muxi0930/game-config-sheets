@@ -763,3 +763,85 @@ export async function syncProjectWithFeishuSheets({
     tables: registry.tables,
   };
 }
+
+export async function resetFeishuSubSheets({
+  projectFolder,
+  accessToken,
+  domain = "feishu",
+  progress,
+  signal,
+}) {
+  const registry = await loadRegistry(projectFolder);
+  const spreadsheetId = registry.spreadsheetId;
+  if (!spreadsheetId) {
+    return { clearedRemote: false, deletedTabs: 0 };
+  }
+
+  if (progress) progress("正在清空飞书总表下的旧子表…");
+  const meta = await getFeishuSpreadsheetMetadata(accessToken, spreadsheetId, { domain, signal });
+  registry.spreadsheetTitle = meta.title || registry.spreadsheetTitle;
+  registry.spreadsheetBaseUrl = meta.baseUrl || registry.spreadsheetBaseUrl;
+
+  const regTabTitle = sanitizeFeishuSheetTitle(REGISTRY_SHEET_TITLE);
+  const { byTitle, bySheetId } = await ensureFeishuSheetsExist(
+    accessToken,
+    spreadsheetId,
+    [{ title: REGISTRY_SHEET_TITLE, sheetGid: registry.registrySheetGid }],
+    meta,
+    { domain, signal },
+  );
+
+  const regSheetId =
+    (registry.registrySheetGid && bySheetId.has(registry.registrySheetGid)
+      ? registry.registrySheetGid
+      : null) ?? byTitle.get(regTabTitle);
+
+  registry.registrySheetGid = regSheetId ?? null;
+
+  const toDelete = meta.sheets
+    .map((s) => s.sheetId)
+    .filter((id) => id && id !== regSheetId);
+
+  if (toDelete.length > 0) {
+    await feishuRequest(
+      accessToken,
+      `/sheets/v2/spreadsheets/${encodeURIComponent(spreadsheetId)}/sheets_batch_update`,
+      {
+        domain,
+        method: "POST",
+        body: {
+          requests: toDelete.map((sheetId) => ({ deleteSheet: { sheetId } })),
+        },
+        signal,
+      },
+    );
+  }
+
+  if (regSheetId) {
+    const prevRegGrid = await readFeishuSheetGrid(accessToken, spreadsheetId, regSheetId, {
+      domain,
+      signal,
+    }).catch(() => []);
+    await replaceFeishuSheetGrid(
+      accessToken,
+      spreadsheetId,
+      regSheetId,
+      buildRegistryOverviewGrid({ ...registry, tables: [] }),
+      {
+        domain,
+        prevRowsCount: prevRegGrid.length,
+        prevColsCount: prevRegGrid.reduce((m, r) => Math.max(m, r.length), 0),
+        signal,
+      },
+    );
+  }
+
+  registry.lastSyncedAt = new Date().toISOString();
+  await saveRegistry(projectFolder, registry);
+
+  return {
+    clearedRemote: true,
+    deletedTabs: toDelete.length,
+    spreadsheetUrl: registry.spreadsheetUrl,
+  };
+}

@@ -21,6 +21,7 @@
   "command.status": "检查飞书表格认证状态",
   "command.bind": "绑定或新建飞书电子表格",
   "command.sync": "同步飞书电子表格",
+  "command.reset": "清空所有配置表并重置总目录",
   "command.decompose": "AI 拆解并创建游戏配置表",
   "command.implement": "同步并让 Agent 实现待办配置行"
 }

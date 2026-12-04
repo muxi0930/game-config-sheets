@@ -447,7 +447,10 @@ async function reloadAll() {
 }
 
 async function runNativeWithBusy(buttonEl, command, input) {
-  if (buttonEl) buttonEl.busy = true;
+  if (buttonEl) {
+    if ("busy" in buttonEl) buttonEl.busy = true;
+    else buttonEl.disabled = true;
+  }
   showBanner("");
   try {
     const params = input !== undefined ? { command, input } : { command };
@@ -462,7 +465,10 @@ async function runNativeWithBusy(buttonEl, command, input) {
     showBanner(msg, "bad");
     throw err;
   } finally {
-    if (buttonEl) buttonEl.busy = false;
+    if (buttonEl) {
+      if ("busy" in buttonEl) buttonEl.busy = false;
+      else buttonEl.disabled = false;
+    }
   }
 }
 
@@ -587,6 +593,71 @@ $("btn-implement-pending").addEventListener("click", async () => {
     btn.busy = false;
   }
 });
+
+async function handleResetAndRegenerate() {
+  const confirmed = await host.request("ui.confirm", {
+    title: "确认删除所有配置并重新生成？",
+    message:
+      "警示：此操作将立即删除本地所有已创建的配置表与运行时配置，并清空已绑定飞书总表下的全部旧子表（保留总目录页），随后在总表上从头重新生成全套配置。此操作不可恢复，是否确认继续？",
+    confirmLabel: "确认删除并重新生成",
+  });
+  if (!confirmed) return;
+
+  const extra = $("input-plan-prompt").value.trim();
+  const btn = $("btn-reset-regenerate");
+  await runNativeWithBusy(btn, "reset");
+
+  const sheetHint = state.registry.spreadsheetId
+    ? `当前项目已保留并清空了飞书总表（${state.registry.spreadsheetTitle || state.registry.spreadsheetId}）的总目录页。`
+    : "如尚未绑定飞书总表，请先创建或绑定总表后同步。";
+
+  const lines = [
+    "所有旧配置表及飞书旧子表已被清空。请对当前项目进行完整分析，并在总表上从头重新生成全套系统配置表：",
+    `1. 全面扫描项目源码、游戏玩法循环、已有系统/功能模块与硬编码数值（${sheetHint}）。`,
+    "2. 按游戏模块系统性拆解并规划所有需要的配置表（如全局/系统模块、角色/属性、技能/武器/装备、敌人/关卡/波次、道具/强化词条、随机事件/任务/成长系统等，完整覆盖全部所需系统、功能与玩法）。",
+    "3. 调用 config_plan_tables 重新创建全部配置表：每张表必须填写中文 title（自动填入飞书总目录第 2 列）、语义化 tableId 与模块 category，并保留 id 与 status 列，自动推送到飞书总表生成对应子表。",
+    "4. 准确标注行状态：源码中已实现且与数值一致的现有内容标记为「已实现」；待补全或新增的功能/数值标记为「新增」。",
+    "5. 引导/整理已有业务代码优先读取 ./game-configs/runtime/<tableId>.json 中的配置数据，最后汇总输出拆解后的系统配置清单与待办项。",
+  ];
+  if (extra) {
+    lines.push(`补充需求：\n${extra}`);
+  }
+
+  await host.request("composer.fill", { text: lines.join("\n") });
+  if (extra) $("input-plan-prompt").value = "";
+  await toast("已删除所有旧配置表，并填入重新生成提示词", "success");
+}
+
+$("btn-reset-regenerate").addEventListener("click", () => void handleResetAndRegenerate());
+
+async function handleInitPlanPrompt() {
+  const extra = $("input-plan-prompt").value.trim();
+  const existingSummary =
+    state.registry.tables.length > 0
+      ? `\n当前已登记配置表：${state.registry.tables
+          .map((t) => `${resolveChineseTableTitle(t.tableId, t.title)}(${t.tableId})`)
+          .join("、")}。`
+      : "";
+
+  const lines = [
+    "请对当前已有游戏项目进行完整分析，并按照「游戏玩法配置表 (飞书表格)」工作流一键初始化全套系统配置表：",
+    "1. 全面扫描项目源码、游戏玩法循环、已有系统/功能模块与硬编码数值，并先调用 config_registry_list 查看当前已建配置表（避免重复建表）。" +
+      existingSummary,
+    "2. 按游戏模块系统性拆解并规划所有需要的配置表（如全局/系统模块、角色/属性、技能/武器/装备、敌人/关卡/波次、道具/强化词条、随机事件/任务/成长系统等，按项目实际玩法覆盖全部核心系统与功能）。",
+    "3. 调用 config_plan_tables 批量创建或补全所有配置表：每张表必须填写中文 title（同步至飞书总目录第 2 列）、语义化 tableId 与模块 category，并保留 id 与 status 列。",
+    "4. 准确标注行状态：源码中已实现且与数值一致的现有内容填入配置表并标记为「已实现」；待补全或新增的功能/数值标记为「新增」，并自动同步到飞书电子表格。",
+    "5. 引导/整理已有业务代码优先读取 ./game-configs/runtime/<tableId>.json 中的配置数据，最后汇总输出拆解后的系统配置清单与待办项。",
+  ];
+  if (extra) {
+    lines.push(`补充需求：\n${extra}`);
+  }
+
+  await host.request("composer.fill", { text: lines.join("\n") });
+  if (extra) $("input-plan-prompt").value = "";
+  await toast("已将项目初始化提示词填入对话框，按发送即可交由 Agent 执行", "success");
+}
+
+$("btn-init-plan").addEventListener("click", () => void handleInitPlanPrompt());
 
 async function handleFillPlanPrompt() {
   const idea = $("input-plan-prompt").value.trim();

@@ -21,6 +21,7 @@
   "command.status": "Check Feishu Sheets Auth Status",
   "command.bind": "Create or Bind Feishu Spreadsheet",
   "command.sync": "Sync Feishu Spreadsheet",
+  "command.reset": "Clear All Config Tables",
   "command.decompose": "AI Plan & Create Config Tables",
   "command.implement": "Sync & Implement Pending Config Rows"
 }

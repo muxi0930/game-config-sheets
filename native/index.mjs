@@ -4,6 +4,7 @@ import {
   createFeishuSpreadsheet,
   extractFeishuSpreadsheetToken,
   getFeishuSpreadsheetMetadata,
+  resetFeishuSubSheets,
   syncProjectWithFeishuSheets,
 } from "./feishu.mjs";
 import {
@@ -13,6 +14,7 @@ import {
   loadTable,
   planOrUpdateTables,
   queryTableRows,
+  resetLocalTables,
   saveRegistry,
   saveTableAndRegistry,
   updateTableSchema,
@@ -169,6 +171,38 @@ export function activate(context) {
       progress: call.progress,
       signal: call.signal,
     });
+  });
+
+  context.registerCommand("reset", async (_input, call) => {
+    const projectFolder = getProjectFolder();
+    const beforeRegistry = await loadRegistry(projectFolder);
+    let remoteResult = { clearedRemote: false, deletedTabs: 0 };
+    const warnings = [];
+
+    if (beforeRegistry.spreadsheetId) {
+      try {
+        const auth = await getFeishuTenantAccessToken(call.configuration, call.signal);
+        remoteResult = await resetFeishuSubSheets({
+          projectFolder,
+          accessToken: auth.accessToken,
+          domain: auth.domain,
+          progress: call.progress,
+          signal: call.signal,
+        });
+      } catch (err) {
+        warnings.push(`本地配置已清空，但清理飞书远端旧子表未完成：${err.message}`);
+      }
+    }
+
+    const localResult = await resetLocalTables(projectFolder);
+    return {
+      ok: true,
+      removedTables: localResult.removedCount,
+      clearedRemote: remoteResult.clearedRemote,
+      deletedTabs: remoteResult.deletedTabs,
+      spreadsheetUrl: localResult.registry.spreadsheetUrl,
+      warnings,
+    };
   });
 
   // Agent Tools
