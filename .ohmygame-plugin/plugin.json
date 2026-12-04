@@ -1,0 +1,247 @@
+{
+  "$schema": "https://www.ohmygame.ai/schema/plugin-2.json",
+  "id": "muxi0930/game-config-sheets",
+  "version": "0.3.16",
+  "engines": {
+    "ohmygame-api": "^2.38.0"
+  },
+  "displayName": "游戏玩法配置表 (飞书表格)",
+  "description": "尝试探索结合 Agent 和面向系统配置的游戏开发模式，按玩法/模块/系统自动拆解或创建游戏配置，双向同步云表格（飞书表格），并追踪表内数据行状态，命令 Agent 系统性实现需求。",
+  "longDescription": "为游戏项目提供配置表目录管理与飞书电子表格协同工作流。支持 Agent 根据玩法需求自动分类拆解技能表、强化效果表、随机事件表、系统模块表等；玩家可在工作区内置浏览器直接打开飞书电子表格定制字段与填表；仅需在插件设置填写飞书自建应用 App ID 与 App Secret 即可免网页登录自动建表与双向同步；自动追踪每行 id 的「新增 / 有更新 / 已实现」状态闭环并导出游戏运行时 JSON 数据。",
+  "examples": [
+    "根据肉鸽动作游戏需求，拆解并创建技能表、强化效果表、随机事件表和系统模块表，同步到飞书电子表格",
+    "从飞书电子表格同步最新配置，将所有状态为新增和有更新的行在游戏代码里实现，完成后标记为已实现",
+    "为技能表新增元素类型和冷却秒数字段，并补充 5 条初始技能配置"
+  ],
+  "categories": [
+    "design",
+    "workflow",
+    "integration"
+  ],
+  "keywords": [
+    "feishu-sheets",
+    "config-table",
+    "game-design",
+    "gameplay",
+    "spreadsheet"
+  ],
+  "icon": "./assets/icon.svg",
+  "activation": "project",
+  "entrypoints": {
+    "native": "./native/index.mjs"
+  },
+  "projectFiles": [
+    "./game-configs/"
+  ],
+  "ui": {
+    "major": 1,
+    "accent": {
+      "light": "#0f9d58",
+      "dark": "#34a853"
+    }
+  },
+  "capabilities": {
+    "native": true,
+    "project.files": "read",
+    "composer": true,
+    "secrets": true,
+    "network": [
+      "open.feishu.cn",
+      "open.larksuite.com"
+    ]
+  },
+  "configuration": {
+    "feishuAppId": {
+      "type": "text",
+      "title": "%config.feishuAppId.title%",
+      "description": "%config.feishuAppId.description%"
+    },
+    "feishuAppSecret": {
+      "type": "secret",
+      "title": "%config.feishuAppSecret.title%",
+      "description": "%config.feishuAppSecret.description%"
+    },
+    "feishuOwnerAccount": {
+      "type": "text",
+      "title": "%config.feishuOwnerAccount.title%",
+      "description": "%config.feishuOwnerAccount.description%"
+    },
+    "feishuDomain": {
+      "type": "select",
+      "title": "%config.feishuDomain.title%",
+      "description": "%config.feishuDomain.description%",
+      "options": [
+        "feishu",
+        "lark"
+      ],
+      "default": "feishu"
+    },
+    "defaultSpreadsheetUrl": {
+      "type": "text",
+      "title": "%config.defaultSpreadsheetUrl.title%",
+      "description": "%config.defaultSpreadsheetUrl.description%"
+    }
+  },
+  "contributes": {
+    "instructions": "当前项目启用了「游戏玩法配置表 (飞书表格)」插件。所有玩法配置表记录在 ./game-configs/registry.json 总目录及 ./game-configs/tables/<tableId>.json 中，并与绑定的飞书电子表格双向同步。新建或更新配置表时，title 必须填写中文表名（如「技能表」「道具增益表」，会自动同步到总目录表 _Registry 的第 2 列「表名称」并在面板展示）。每张配置表必须包含固定主键列 id 和状态列 status（仅允许枚举值：新增、有更新、已实现）。当用户提出新玩法、数值或模块拆解需求时，优先调用 config_plan_tables 或 config_schema_update 按模块分类（如技能表、强化效果表、随机事件表、系统模块表等）创建或扩展表；当配置表中存在 status 为「新增」或「有更新」的行时，必须读取对应行数据并在游戏代码中完成实现与数据绑定，仅在确认游戏内功能与配置表完全一致后，调用 config_rows_upsert 将这些行的 status 标记为「已实现」并同步回飞书电子表格。",
+    "skills": "./skills/",
+    "settings": {
+      "groups": [
+        {
+          "title": "%settings.feishuGroup%",
+          "rows": [
+            {
+              "title": "%settings.setupGuide.title%",
+              "description": "%settings.setupGuide.description%",
+              "action": {
+                "command": "status"
+              }
+            },
+            {
+              "field": "feishuAppId"
+            },
+            {
+              "field": "feishuAppSecret"
+            },
+            {
+              "field": "feishuOwnerAccount"
+            },
+            {
+              "field": "feishuDomain"
+            }
+          ]
+        },
+        {
+          "title": "%settings.sheetGroup%",
+          "rows": [
+            {
+              "field": "defaultSpreadsheetUrl"
+            }
+          ]
+        }
+      ]
+    },
+    "panels": [
+      {
+        "id": "main",
+        "title": "%panel.title%",
+        "icon": "./assets/icon.svg",
+        "area": "right",
+        "entry": "./panel/index.html"
+      }
+    ],
+    "tools": [
+      {
+        "name": "config_registry_list",
+        "description": "读取当前项目已创建的所有游戏配置表总目录（Registry），包含每张表的 tableId、表名、模块分类、自定义字段结构、飞书电子表格直达链接，以及「新增 / 有更新 / 已实现」各状态行数统计。",
+        "input": "./tools/registry-list.input.json"
+      },
+      {
+        "name": "config_plan_tables",
+        "description": "根据用户玩法需求按模块自动分类拆解，新建或更新一张或多张游戏配置表（如技能表、强化效果表、随机事件表、系统模块表）。自动注入必填列 id 与 status（新增/有更新/已实现），写入初始行，登记至项目总表并同步到飞书电子表格。",
+        "input": "./tools/plan-tables.input.json",
+        "timeoutSeconds": 120
+      },
+      {
+        "name": "config_schema_update",
+        "description": "定制化修改指定配置表的字段结构（新增字段、更新字段说明或枚举、移除非固定列；id 与 status 列受系统保护不可删除），并同步更新飞书电子表格表头。",
+        "input": "./tools/schema-update.input.json",
+        "timeoutSeconds": 60
+      },
+      {
+        "name": "config_rows_query",
+        "description": "查询单张或全部配置表的行数据，支持按 status（如筛选 新增、有更新 获取待实现项）、分类或关键词过滤。",
+        "input": "./tools/rows-query.input.json"
+      },
+      {
+        "name": "config_rows_upsert",
+        "description": "批量新增或修改配置表行，或在游戏内代码实现完成后将指定 id 行的状态更新为「已实现」。同时导出游戏代码可直接引用的运行时 JSON 配置并推送至飞书电子表格。",
+        "input": "./tools/rows-upsert.input.json",
+        "timeoutSeconds": 120
+      },
+      {
+        "name": "config_sheets_sync",
+        "description": "与当前项目绑定的飞书电子表格执行双向同步：拉取玩家在飞书网页端直接新增、编辑字段或修改数值的内容（自动对比快照标记「新增」与「有更新」），并推送最新总目录与表状态到云端。",
+        "input": "./tools/sheets-sync.input.json",
+        "timeoutSeconds": 120
+      }
+    ],
+    "commands": [
+      {
+        "id": "open",
+        "title": "%command.open%",
+        "icon": "./assets/icon.svg",
+        "run": {
+          "openPanel": "main"
+        },
+        "slots": [
+          {
+            "slot": "project.menu"
+          },
+          {
+            "slot": "project.toolbar"
+          }
+        ]
+      },
+      {
+        "id": "status",
+        "title": "%command.status%",
+        "run": {
+          "native": "status",
+          "changesFiles": false
+        }
+      },
+      {
+        "id": "bind",
+        "title": "%command.bind%",
+        "run": {
+          "native": "bind",
+          "input": "./tools/bind-sheet.input.json",
+          "timeoutSeconds": 120
+        }
+      },
+      {
+        "id": "sync",
+        "title": "%command.sync%",
+        "run": {
+          "native": "sync",
+          "timeoutSeconds": 120
+        },
+        "slots": [
+          {
+            "slot": "panel.toolbar"
+          }
+        ]
+      },
+      {
+        "id": "decompose",
+        "title": "%command.decompose%",
+        "slash": "config-plan",
+        "run": {
+          "prompt": "请根据我的玩法需求，按游戏模块（如技能表、强化效果表、随机事件表、系统模块表等）拆解并创建/更新配置表，确保包含 id 列与状态列（新增/有更新/已实现），并同步到飞书电子表格：",
+          "skill": "game-config-sheets",
+          "insert": true
+        },
+        "slots": [
+          {
+            "slot": "composer.slash"
+          }
+        ]
+      },
+      {
+        "id": "implement",
+        "title": "%command.implement%",
+        "slash": "config-implement",
+        "run": {
+          "prompt": "请先同步飞书电子表格，读取所有状态为「新增」和「有更新」的配置行，在游戏代码中逐一完成实现或改动，确认游戏内表现与配置完全一致后将对应行状态回写为「已实现」并同步回飞书电子表格。",
+          "skill": "game-config-sheets"
+        },
+        "slots": [
+          {
+            "slot": "composer.slash"
+          }
+        ]
+      }
+    ]
+  }
+}
