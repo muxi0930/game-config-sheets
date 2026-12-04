@@ -4,8 +4,6 @@
 
 An [OhMyGame](https://github.com/WhiteTowerAI/ohmygame) plugin, `muxi0930/game-config-sheets`.
 
-<img width="1662" height="2760" alt="image" src="https://github.com/user-attachments/assets/5fbab790-bd4a-45b9-8a76-20e204c771e2" />
-
 ## Develop
 
 1. `npm install`
