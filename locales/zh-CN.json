@@ -1,7 +1,7 @@
 {
   "plugin.name": "游戏玩法配置表 (飞书表格)",
   "plugin.description": "尝试探索结合 Agent 和面向系统配置的游戏开发模式，按玩法/模块/系统自动拆解或创建游戏配置，双向同步云表格（飞书表格），并追踪表内数据行状态，命令 Agent 系统性实现需求。",
-  "plugin.longDescription": "为游戏项目提供配置表目录管理与飞书电子表格协同工作流。支持 Agent 根据玩法需求自动分类拆解技能表、强化效果表、随机事件表、系统模块表等；玩家可在工作区内置浏览器直接打开飞书电子表格定制字段与填表；仅需在插件设置填写飞书自建应用 App ID 与 App Secret 即可免网页登录自动建表与双向同步；自动追踪每行 id 的「新增 / 有更新 / 已实现」状态闭环并导出游戏运行时 JSON 数据。",
+  "plugin.longDescription": "为游戏项目提供配置表目录管理与飞书电子表格协同工作流。支持 Agent 根据玩法需求自动分类拆解技能表、强化效果表、随机事件表、系统模块表等；玩家可在工作区内置浏览器直接打开飞书电子表格定制字段与填表；仅需在插件设置填写飞书自建应用 App ID 与 App Secret 即可免网页登录自动建表与双向同步；自动追踪每行 id 的「新增 / 有更新 / 已实现 / 规划中」状态闭环并导出游戏运行时 JSON 数据。",
   "panel.title": "玩法配置表",
   "config.feishuAppId.title": "飞书 App ID",
   "config.feishuAppId.description": "填入飞书开放平台(open.feishu.cn)自建应用的 App ID（如 cli_xxxx），需先开通 sheets:spreadsheet 与 drive:drive 全部搜索结果权限并发布应用版本。",

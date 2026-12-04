@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
-export const VALID_STATUSES = ["新增", "有更新", "已实现"];
+export const VALID_STATUSES = ["新增", "有更新", "已实现", "规划中"];
 
 export const LOCKED_COLUMNS = [
   {
@@ -17,7 +17,7 @@ export const LOCKED_COLUMNS = [
     type: "enum",
     options: VALID_STATUSES,
     locked: true,
-    description: "实现状态：新增 / 有更新 / 已实现",
+    description: "实现状态：新增 / 有更新 / 已实现 / 规划中（仅做规划，不触发代码实现）",
   },
 ];
 
@@ -229,9 +229,11 @@ export function computeRowCounts(rows = []) {
   let added = 0;
   let updated = 0;
   let implemented = 0;
+  let planning = 0;
   for (const row of rows) {
     if (row.status === "已实现") implemented++;
     else if (row.status === "有更新") updated++;
+    else if (row.status === "规划中") planning++;
     else added++;
   }
   return {
@@ -239,6 +241,7 @@ export function computeRowCounts(rows = []) {
     added,
     updated,
     implemented,
+    planning,
     pending: added + updated,
   };
 }
@@ -280,7 +283,7 @@ export function parseRegistryOverviewGrid(gridValues) {
   const idIdx = findCol([/tableId/i, /表\s*ID/i], 0);
   const titleIdx = findCol([/表名称/, /中文表名/, /name/i], 1);
   const catIdx = findCol([/模块分类/, /分类/, /category/i], 2);
-  const urlIdx = findCol([/直达链接/, /链接/, /url/i], 8);
+  const urlIdx = findCol([/直达链接/, /链接/, /url/i], 9);
 
   for (let r = 1; r < gridValues.length; r++) {
     const cells = gridValues[r] || [];
@@ -307,6 +310,7 @@ export function buildRegistryOverviewGrid(registry) {
     "待实现: 新增",
     "待实现: 有更新",
     "已实现",
+    "规划中",
     "总行数",
     "字段概览",
     "子表直达链接",
@@ -320,6 +324,7 @@ export function buildRegistryOverviewGrid(registry) {
     String(t.rowCounts?.added ?? 0),
     String(t.rowCounts?.updated ?? 0),
     String(t.rowCounts?.implemented ?? 0),
+    String(t.rowCounts?.planning ?? 0),
     String(t.rowCounts?.total ?? 0),
     (t.columns || []).map((c) => `${c.title}(${c.key})`).join(", "),
     buildSheetUrl(registry.spreadsheetId, t.sheetGid, {
@@ -768,9 +773,17 @@ export function mergeSheetGridIntoTable(tableDoc, gridValues) {
       // Brand new row added in Feishu Sheet
       if (rawStatus === "已实现" && implSnap === currentSnap) {
         rowObj.status = "已实现";
+      } else if (rawStatus === "规划中") {
+        rowObj.status = "规划中";
       } else {
         rowObj.status = rawStatus === "有更新" ? "有更新" : "新增";
       }
+    } else if (
+      rawStatus === "规划中" ||
+      (prev.status === "规划中" && !VALID_STATUSES.includes(rawStatus))
+    ) {
+      // Planning-only rows stay in "规划中" even when business fields are edited
+      rowObj.status = "规划中";
     } else if (implSnap !== undefined) {
       if (currentSnap !== implSnap) {
         // Player modified fields in Feishu Sheet relative to implemented code!

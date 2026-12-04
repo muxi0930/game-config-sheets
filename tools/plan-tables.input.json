@@ -87,7 +87,7 @@
           },
           "rows": {
             "type": "array",
-            "description": "可选：初始化或追加的配置行列表；每行需包含 id，未指定 status 时新行默认为「新增」",
+            "description": "可选：初始化或追加的配置行列表；每行需包含 id，未指定 status 时新行默认为「新增」；若仅做前期规划暂不实现可显式指定 status 为「规划中」",
             "items": {
               "type": "object"
             }

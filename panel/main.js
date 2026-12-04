@@ -250,18 +250,20 @@ async function updateComposerContext() {
         label: `配置表: ${selected.title} (${selected.tableId})`,
         text: [
           `当前聚焦游戏配置表: ${selected.title} (${selected.tableId})，模块分类: ${selected.category}`,
-          `状态统计: 新增 ${c.added ?? 0}，有更新 ${c.updated ?? 0}，已实现 ${c.implemented ?? 0}`,
+          `状态统计: 新增 ${c.added ?? 0}，有更新 ${c.updated ?? 0}，已实现 ${c.implemented ?? 0}，规划中 ${c.planning ?? 0}`,
           `字段列表: ${(selected.columns || []).map((col) => `${col.title}(${col.key})`).join(", ")}`,
           `运行时数据文件: ${selected.runtimeFile || `./game-configs/runtime/${selected.tableId}.json`}`,
         ].join("\n"),
       });
     } else {
       const totalPending = state.pendingRows.length;
+      const totalPlanning = tables.reduce((sum, t) => sum + (t.rowCounts?.planning ?? 0), 0);
       await host.context.set({
         label: `玩法配置表 (${tables.length} 张表, ${totalPending} 待实现)`,
         text: [
           `项目已创建配置表 (${tables.length} 张): ${tables.map((t) => `${t.title}[${t.category}]`).join("、")}`,
           `待实现总行数 (新增+有更新): ${totalPending}`,
+          totalPlanning > 0 ? `规划中总行数 (仅规划，不实现): ${totalPlanning}` : "",
           state.registry.spreadsheetUrl ? `飞书电子表格: ${state.registry.spreadsheetUrl}` : "",
         ]
           .filter(Boolean)
@@ -320,10 +322,16 @@ function renderAuthSection() {
 function renderRegistrySection() {
   const tables = state.registry.tables;
   const totalPending = tables.reduce((sum, t) => sum + (t.rowCounts?.pending ?? 0), 0);
+  const totalPlanning = tables.reduce((sum, t) => sum + (t.rowCounts?.planning ?? 0), 0);
 
   const totalBadge = $("total-pending-badge");
   totalBadge.setAttribute("tone", totalPending > 0 ? "warning" : "good");
-  totalBadge.textContent = totalPending > 0 ? `${totalPending} 条待实现` : "全部已实现";
+  totalBadge.textContent =
+    totalPending > 0
+      ? `${totalPending} 条待实现`
+      : totalPlanning > 0
+        ? `0 条待实现 · ${totalPlanning} 规划中`
+        : "全部已实现";
 
   $("empty-tables").hidden = tables.length > 0;
   $("tables-browser").hidden = tables.length === 0;
@@ -349,7 +357,13 @@ function renderRegistrySection() {
 
   const items = filteredTables.map((t) => {
     const item = document.createElement("omg-list-item");
-    const counts = t.rowCounts || { added: 0, updated: 0, implemented: 0, total: 0 };
+    const counts = t.rowCounts || {
+      added: 0,
+      updated: 0,
+      implemented: 0,
+      planning: 0,
+      total: 0,
+    };
     const chineseName = resolveChineseTableTitle(t.tableId, t.title);
     item.setAttribute("heading", t.tableId || chineseName);
     item.setAttribute(
@@ -381,7 +395,13 @@ function renderRegistrySection() {
       bUpd.textContent = `有更新 ${counts.updated}`;
       trailing.append(bUpd);
     }
-    if (!counts.added && !counts.updated) {
+    if (counts.planning > 0) {
+      const bPlan = document.createElement("omg-badge");
+      bPlan.setAttribute("tone", "neutral");
+      bPlan.textContent = `规划中 ${counts.planning}`;
+      trailing.append(bPlan);
+    }
+    if (!counts.added && !counts.updated && ((counts.implemented ?? 0) > 0 || !counts.planning)) {
       const bDone = document.createElement("omg-badge");
       bDone.setAttribute("tone", "good");
       bDone.textContent = `已实现 ${counts.implemented ?? 0}`;
@@ -579,10 +599,13 @@ $("btn-implement-pending").addEventListener("click", async () => {
         lines.push(`- …其余 ${targetRows.length - 30} 条请调用 config_rows_query 查询`);
       }
     } else {
-      lines.push("- 请先调用 config_sheets_sync 和 config_rows_query 检查是否有新增或有更新的配置行。");
+      lines.push(
+        "- 请先调用 config_sheets_sync 和 config_rows_query（仅筛选 statuses: [\"新增\", \"有更新\"]）检查是否有待实现配置行；忽略状态为「规划中」的行。",
+      );
     }
     lines.push(
       "要求：在游戏代码中实现或更新对应玩法功能并接入 ./game-configs/runtime/ 下的配置数据；确认游戏内实际效果与表配置完全一致后，调用 config_rows_upsert(markImplementedIds) 将这些行标记为「已实现」并同步回飞书电子表格。",
+      "注意：状态为「规划中」的配置行仅做前期规划，切勿在本次任务中实现，也不要改动其「规划中」状态。",
     );
 
     await host.request("composer.fill", { text: lines.join("\n") });
@@ -616,7 +639,7 @@ async function handleResetAndRegenerate() {
     `1. 全面扫描项目源码、游戏玩法循环、已有系统/功能模块与硬编码数值（${sheetHint}）。`,
     "2. 按游戏模块系统性拆解并规划所有需要的配置表（如全局/系统模块、角色/属性、技能/武器/装备、敌人/关卡/波次、道具/强化词条、随机事件/任务/成长系统等，完整覆盖全部所需系统、功能与玩法）。",
     "3. 调用 config_plan_tables 重新创建全部配置表：每张表必须填写中文 title（自动填入飞书总目录第 2 列）、语义化 tableId 与模块 category，并保留 id 与 status 列，自动推送到飞书总表生成对应子表。",
-    "4. 准确标注行状态：源码中已实现且与数值一致的现有内容标记为「已实现」；待补全或新增的功能/数值标记为「新增」。",
+    "4. 准确标注行状态：源码中已实现且与数值一致的现有内容标记为「已实现」；需要立即接入实现的待办项标记为「新增」；仅做前期规划、暂不安排实现的功能/数值标记为「规划中」（「规划中」行仅记录规划，不要在代码中实现）。",
     "5. 引导/整理已有业务代码优先读取 ./game-configs/runtime/<tableId>.json 中的配置数据，最后汇总输出拆解后的系统配置清单与待办项。",
   ];
   if (extra) {
@@ -645,7 +668,7 @@ async function handleInitPlanPrompt() {
       existingSummary,
     "2. 按游戏模块系统性拆解并规划所有需要的配置表（如全局/系统模块、角色/属性、技能/武器/装备、敌人/关卡/波次、道具/强化词条、随机事件/任务/成长系统等，按项目实际玩法覆盖全部核心系统与功能）。",
     "3. 调用 config_plan_tables 批量创建或补全所有配置表：每张表必须填写中文 title（同步至飞书总目录第 2 列）、语义化 tableId 与模块 category，并保留 id 与 status 列。",
-    "4. 准确标注行状态：源码中已实现且与数值一致的现有内容填入配置表并标记为「已实现」；待补全或新增的功能/数值标记为「新增」，并自动同步到飞书电子表格。",
+    "4. 准确标注行状态：源码中已实现且与数值一致的现有内容填入配置表并标记为「已实现」；待实现的功能/数值标记为「新增」；仅做前期规划、暂不安排实现的内容标记为「规划中」（「规划中」行仅记录规划，不要在代码中实现），并自动同步到飞书电子表格。",
     "5. 引导/整理已有业务代码优先读取 ./game-configs/runtime/<tableId>.json 中的配置数据，最后汇总输出拆解后的系统配置清单与待办项。",
   ];
   if (extra) {
@@ -664,8 +687,8 @@ async function handleFillPlanPrompt() {
   const selected = state.registry.tables.find((t) => t.tableId === state.selectedTableId);
   const focusNote = selected ? `（当前选中表：${selected.title} [${selected.tableId}]）` : "";
   const prompt = idea
-    ? `请根据以下需求${focusNote}，调用 config_plan_tables / config_schema_update / config_rows_upsert 新增或对已有系统配置表重新生成与拆解（确保每张表包含中文 title、id 列与状态列：新增/有更新/已实现）并同步到飞书电子表格：\n${idea}`
-    : `请分析当前项目的游戏玩法${focusNote}，自动按模块分类拆解、创建或更新游戏配置表（确保每张表包含中文 title、id 列与状态列：新增/有更新/已实现），并同步到飞书电子表格。`;
+    ? `请根据以下需求${focusNote}，调用 config_plan_tables / config_schema_update / config_rows_upsert 新增或对已有系统配置表重新生成与拆解（确保每张表包含中文 title、id 列与状态列：新增/有更新/已实现/规划中；仅做规划暂不实现的内容可标为「规划中」，切勿在代码中实现「规划中」的功能）并同步到飞书电子表格：\n${idea}`
+    : `请分析当前项目的游戏玩法${focusNote}，自动按模块分类拆解、创建或更新游戏配置表（确保每张表包含中文 title、id 列与状态列：新增/有更新/已实现/规划中；仅做规划暂不实现的内容可标为「规划中」，切勿在代码中实现「规划中」的功能），并同步到飞书电子表格。`;
   await host.request("composer.fill", { text: prompt });
   $("input-plan-prompt").value = "";
   await toast("已将配置表改动提示词填入对话框", "success");
