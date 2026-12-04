@@ -1,0 +1,14 @@
+{
+  "type": "object",
+  "properties": {
+    "category": {
+      "type": "string",
+      "description": "可选：按模块分类过滤（如 技能表、强化效果表、随机事件表、系统模块表）"
+    },
+    "includeColumns": {
+      "type": "boolean",
+      "description": "是否返回每张表的完整字段定义列表，默认 true"
+    }
+  },
+  "additionalProperties": false
+}

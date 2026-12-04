@@ -1,0 +1,80 @@
+{
+  "type": "object",
+  "required": [
+    "tableId"
+  ],
+  "properties": {
+    "tableId": {
+      "type": "string",
+      "description": "目标配置表 tableId"
+    },
+    "title": {
+      "type": "string",
+      "description": "可选：更新中文表显示名称（同步写入总目录表第 2 列）"
+    },
+    "category": {
+      "type": "string",
+      "description": "可选：更新表所属模块分类"
+    },
+    "description": {
+      "type": "string",
+      "description": "可选：更新表用途说明"
+    },
+    "addOrUpdateColumns": {
+      "type": "array",
+      "description": "要新增或覆盖更新的业务字段列表（按 key 匹配）",
+      "items": {
+        "type": "object",
+        "required": [
+          "key",
+          "title"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "string",
+              "number",
+              "boolean",
+              "enum",
+              "json",
+              "ref"
+            ]
+          },
+          "description": {
+            "type": "string"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "refTable": {
+            "type": "string"
+          },
+          "defaultValue": {}
+        },
+        "additionalProperties": false
+      }
+    },
+    "removeColumnKeys": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "要删除的非固定字段 key 列表（id 和 status 不可删除）"
+    },
+    "syncToSheet": {
+      "type": "boolean",
+      "description": "是否同步更新飞书电子表格表头，默认 true"
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,19 @@
+{
+  "type": "object",
+  "properties": {
+    "direction": {
+      "type": "string",
+      "enum": [
+        "both",
+        "pull",
+        "push"
+      ],
+      "description": "同步方向：pull 仅从飞书电子表格拉取玩家改动（并识别新增列/新增行/有更新行）；push 仅将本地覆盖推送到云端；both（默认）先拉取合并远端改动再回写状态与总目录页。"
+    },
+    "tableId": {
+      "type": "string",
+      "description": "可选：仅同步指定 tableId；留空则同步当前项目所有表及 _Registry 总目录页"
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,638 @@
+import { connect } from "/_ohmygame/plugin-ui.js";
+
+const host = await connect();
+const $ = (id) => document.getElementById(id);
+
+const state = {
+  registry: {
+    spreadsheetId: "",
+    spreadsheetTitle: "",
+    spreadsheetUrl: "",
+    lastSyncedAt: "",
+    tables: [],
+  },
+  auth: null,
+  selectedTableId: "",
+  tableQuery: "",
+  pendingRows: [],
+  nativeBlocked: false,
+};
+
+const GAME_TERM_ZH = {
+  item: "道具",
+  items: "道具",
+  buff: "增益",
+  buffs: "增益",
+  debuff: "减益",
+  skill: "技能",
+  skills: "技能",
+  ability: "技能",
+  effect: "效果",
+  effects: "效果",
+  random: "随机",
+  event: "事件",
+  events: "事件",
+  system: "系统",
+  module: "模块",
+  modules: "模块",
+  config: "配置",
+  cfg: "配置",
+  table: "表",
+  data: "数据",
+  weapon: "武器",
+  weapons: "武器",
+  equip: "装备",
+  equipment: "装备",
+  armor: "防具",
+  monster: "怪物",
+  enemy: "敌人",
+  enemies: "敌人",
+  boss: "首领",
+  hero: "英雄",
+  character: "角色",
+  player: "玩家",
+  level: "关卡",
+  stage: "关卡",
+  wave: "波次",
+  drop: "掉落",
+  loot: "战利品",
+  reward: "奖励",
+  rewards: "奖励",
+  shop: "商店",
+  store: "商店",
+  quest: "任务",
+  task: "任务",
+  mission: "任务",
+  achievement: "成就",
+  talent: "天赋",
+  rune: "符文",
+  relic: "遗物",
+  relics: "遗物",
+  card: "卡牌",
+  deck: "卡组",
+  pet: "宠物",
+  stat: "属性",
+  stats: "属性",
+  attr: "属性",
+  attribute: "属性",
+  upgrade: "强化",
+  growth: "成长",
+  craft: "合成",
+  recipe: "配方",
+  dialog: "对话",
+  dialogue: "对话",
+  story: "剧情",
+  map: "地图",
+  room: "房间",
+  sound: "音效",
+  audio: "音频",
+  ui: "界面",
+  localization: "本地化",
+  lang: "多语言",
+  global: "全局",
+  const: "常量",
+};
+
+function resolveChineseTableTitle(tableId, rawTitle = "") {
+  const candidate = String(rawTitle ?? "").trim();
+  if (/[\u4e00-\u9fa5]/.test(candidate)) return candidate;
+  const source = candidate || String(tableId ?? "").trim();
+  if (!source) return "";
+  const tokens = source
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .split(/[^a-zA-Z0-9]+/)
+    .filter(Boolean);
+  if (tokens.length === 0) return source;
+  let matchedCount = 0;
+  const parts = tokens.map((tok) => {
+    const zh = GAME_TERM_ZH[tok.toLowerCase()];
+    if (zh) {
+      matchedCount++;
+      return zh;
+    }
+    return tok;
+  });
+  if (matchedCount === 0) return candidate || source;
+  const joined = parts.join("");
+  return joined.endsWith("表") ? joined : `${joined}表`;
+}
+
+function showBanner(message, tone = "warning") {
+  const banner = $("notice-banner");
+  if (!message) {
+    banner.hidden = true;
+    banner.textContent = "";
+    return;
+  }
+  banner.setAttribute("tone", tone);
+  banner.textContent = message;
+  banner.hidden = false;
+}
+
+async function toast(message, tone = "default") {
+  try {
+    await host.request("ui.toast", { message: String(message).slice(0, 500), tone });
+  } catch {
+    // ignore toast rate limit
+  }
+}
+
+function isFeishuSheetUrl(url) {
+  return /^https?:\/\/[^/]*(?:feishu\.cn|larksuite\.com)\//i.test(String(url || "").trim());
+}
+
+async function openInWorkspaceBrowser(url) {
+  if (!url) {
+    await toast("该表尚未关联飞书电子表格链接，请先绑定或新建工作簿并同步。", "danger");
+    return;
+  }
+  if (!isFeishuSheetUrl(url)) {
+    showBanner(
+      "当前项目残留了旧版非飞书表格链接，请先点击上方「解绑」再新建或绑定飞书电子表格。",
+      "warning",
+    );
+    return;
+  }
+  try {
+    await host.request("browser.open", { url });
+  } catch (err) {
+    showBanner(`无法打开内置浏览器: ${err?.message || err}`, "bad");
+  }
+}
+
+async function readLocalRegistryAndPending() {
+  try {
+    const raw = await host.files.text("game-configs/registry.json");
+    const parsed = JSON.parse(raw);
+    state.registry = {
+      spreadsheetId: parsed.spreadsheetId || "",
+      spreadsheetTitle: parsed.spreadsheetTitle || "",
+      spreadsheetUrl: parsed.spreadsheetUrl || "",
+      lastSyncedAt: parsed.lastSyncedAt || "",
+      tables: Array.isArray(parsed.tables) ? parsed.tables : [],
+    };
+  } catch {
+    state.registry = {
+      spreadsheetId: "",
+      spreadsheetTitle: "",
+      spreadsheetUrl: "",
+      lastSyncedAt: "",
+      tables: [],
+    };
+  }
+
+  const pending = [];
+  for (const t of state.registry.tables) {
+    try {
+      const tableText = await host.files.text(`game-configs/tables/${t.tableId}.json`);
+      const doc = JSON.parse(tableText);
+      const businessCols = (doc.columns || []).filter(
+        (c) => c.key !== "id" && c.key !== "status",
+      );
+      for (const row of doc.rows || []) {
+        if (row.status === "新增" || row.status === "有更新") {
+          const previewPairs = businessCols
+            .slice(0, 3)
+            .map((c) => `${c.title}:${row[c.key] ?? ""}`)
+            .join(" | ");
+          pending.push({
+            key: `${t.tableId}:${row.id}`,
+            tableId: t.tableId,
+            tableTitle: t.title,
+            id: String(row.id),
+            status: row.status,
+            summary: previewPairs || "—",
+          });
+        }
+      }
+    } catch {
+      // ignore missing table file
+    }
+  }
+  state.pendingRows = pending;
+
+  if (
+    state.selectedTableId &&
+    !state.registry.tables.some((t) => t.tableId === state.selectedTableId)
+  ) {
+    state.selectedTableId = "";
+  }
+}
+
+async function refreshAuthStatus() {
+  try {
+    const res = await host.request("command.run", { command: "status" });
+    state.nativeBlocked = false;
+    if (res?.auth) {
+      state.auth = res.auth;
+    }
+  } catch (err) {
+    const msg = String(err?.message || err || "");
+    state.nativeBlocked = true;
+    state.auth = {
+      authenticated: false,
+      error: msg,
+    };
+  }
+}
+
+async function updateComposerContext() {
+  try {
+    const tables = state.registry.tables;
+    if (!tables.length) {
+      await host.context.clear();
+      return;
+    }
+    const selected = tables.find((t) => t.tableId === state.selectedTableId);
+    if (selected) {
+      const c = selected.rowCounts || {};
+      await host.context.set({
+        label: `配置表: ${selected.title} (${selected.tableId})`,
+        text: [
+          `当前聚焦游戏配置表: ${selected.title} (${selected.tableId})，模块分类: ${selected.category}`,
+          `状态统计: 新增 ${c.added ?? 0}，有更新 ${c.updated ?? 0}，已实现 ${c.implemented ?? 0}`,
+          `字段列表: ${(selected.columns || []).map((col) => `${col.title}(${col.key})`).join(", ")}`,
+          `运行时数据文件: ${selected.runtimeFile || `./game-configs/runtime/${selected.tableId}.json`}`,
+        ].join("\n"),
+      });
+    } else {
+      const totalPending = state.pendingRows.length;
+      await host.context.set({
+        label: `玩法配置表 (${tables.length} 张表, ${totalPending} 待实现)`,
+        text: [
+          `项目已创建配置表 (${tables.length} 张): ${tables.map((t) => `${t.title}[${t.category}]`).join("、")}`,
+          `待实现总行数 (新增+有更新): ${totalPending}`,
+          state.registry.spreadsheetUrl ? `飞书电子表格: ${state.registry.spreadsheetUrl}` : "",
+        ]
+          .filter(Boolean)
+          .join("\n"),
+      });
+    }
+  } catch {
+    // ignore composer context errors in preview
+  }
+}
+
+function renderAuthSection() {
+  const statusEl = $("auth-status");
+  const hasSheet = Boolean(state.registry.spreadsheetId);
+
+  if (!state.auth) {
+    statusEl.setAttribute("tone", "neutral");
+    statusEl.textContent = "检查中…";
+  } else if (state.nativeBlocked) {
+    statusEl.setAttribute("tone", "warning");
+    statusEl.textContent = "未就绪";
+  } else if (!state.auth.authenticated) {
+    statusEl.setAttribute("tone", "warning");
+    statusEl.textContent = state.auth.feishuPartial ? "凭据不完整" : "待配置凭据";
+  } else if (!hasSheet) {
+    statusEl.setAttribute("tone", "neutral");
+    statusEl.textContent = "待创建总表";
+  } else if (!state.registry.lastSyncedAt) {
+    statusEl.setAttribute("tone", "warning");
+    statusEl.textContent = "待同步";
+  } else {
+    statusEl.setAttribute("tone", "good");
+    statusEl.textContent = "已同步";
+  }
+
+  $("bound-sheet-box").hidden = !hasSheet;
+  $("unbound-sheet-box").hidden = hasSheet;
+
+  if (hasSheet) {
+    const legacyLink =
+      state.registry.spreadsheetUrl && !isFeishuSheetUrl(state.registry.spreadsheetUrl);
+    if (legacyLink) {
+      showBanner(
+        "当前项目仍绑定着旧版非飞书链接，请点击「解绑」后重新新建或绑定飞书电子表格。",
+        "warning",
+      );
+    }
+    $("sheet-title").textContent =
+      state.registry.spreadsheetTitle || `飞书表格 (${state.registry.spreadsheetId.slice(0, 12)}…)`;
+    $("last-synced").textContent = state.registry.lastSyncedAt
+      ? `上次同步：${new Date(state.registry.lastSyncedAt).toLocaleString()}`
+      : "已绑定飞书电子表格，点击右上角「一键双向同步」拉取最新内容";
+  }
+}
+
+function renderRegistrySection() {
+  const tables = state.registry.tables;
+  const totalPending = tables.reduce((sum, t) => sum + (t.rowCounts?.pending ?? 0), 0);
+
+  const totalBadge = $("total-pending-badge");
+  totalBadge.setAttribute("tone", totalPending > 0 ? "warning" : "good");
+  totalBadge.textContent = totalPending > 0 ? `${totalPending} 条待实现` : "全部已实现";
+
+  $("empty-tables").hidden = tables.length > 0;
+  $("tables-browser").hidden = tables.length === 0;
+
+  const query = state.tableQuery.trim().toLowerCase();
+  const filteredTables = query
+    ? tables.filter((t) => {
+        const chineseName = resolveChineseTableTitle(t.tableId, t.title);
+        return [t.tableId, t.title, chineseName, t.category]
+          .filter(Boolean)
+          .some((field) => String(field).toLowerCase().includes(query));
+      })
+    : tables;
+
+  $("tables-match-count").textContent = query
+    ? `${filteredTables.length} / ${tables.length} 张`
+    : `共 ${tables.length} 张`;
+
+  const listEl = $("tables-list");
+  const emptySearchEl = $("empty-search-tables");
+  listEl.hidden = filteredTables.length === 0;
+  emptySearchEl.hidden = tables.length === 0 || filteredTables.length > 0;
+
+  const items = filteredTables.map((t) => {
+    const item = document.createElement("omg-list-item");
+    const counts = t.rowCounts || { added: 0, updated: 0, implemented: 0, total: 0 };
+    const chineseName = resolveChineseTableTitle(t.tableId, t.title);
+    item.setAttribute("heading", t.tableId || chineseName);
+    item.setAttribute(
+      "description",
+      `[${t.category || "未分类"}] ${chineseName} · 共 ${counts.total ?? 0} 行 · ${(t.columns || []).length} 列`,
+    );
+    if (state.selectedTableId === t.tableId) {
+      item.classList.add("selected-item");
+    }
+    item.addEventListener("click", (e) => {
+      if (e.target.closest("omg-button")) return;
+      state.selectedTableId = state.selectedTableId === t.tableId ? "" : t.tableId;
+      renderRegistrySection();
+      void updateComposerContext();
+    });
+
+    const trailing = document.createElement("div");
+    trailing.className = "table-row-actions";
+
+    if (counts.added > 0) {
+      const bAdd = document.createElement("omg-badge");
+      bAdd.setAttribute("tone", "info");
+      bAdd.textContent = `新增 ${counts.added}`;
+      trailing.append(bAdd);
+    }
+    if (counts.updated > 0) {
+      const bUpd = document.createElement("omg-badge");
+      bUpd.setAttribute("tone", "warning");
+      bUpd.textContent = `有更新 ${counts.updated}`;
+      trailing.append(bUpd);
+    }
+    if (!counts.added && !counts.updated) {
+      const bDone = document.createElement("omg-badge");
+      bDone.setAttribute("tone", "good");
+      bDone.textContent = `已实现 ${counts.implemented ?? 0}`;
+      trailing.append(bDone);
+    }
+
+    const openBtn = document.createElement("omg-button");
+    openBtn.setAttribute("variant", "primary");
+    openBtn.textContent = "打开表 ↗";
+    openBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const url = t.sheetUrl || state.registry.spreadsheetUrl;
+      void openInWorkspaceBrowser(url);
+    });
+    trailing.append(openBtn);
+
+    item.append(trailing);
+    return item;
+  });
+
+  listEl.replaceChildren(...items);
+
+  // Render scrollable pending preview table
+  const pendingSection = $("pending-section");
+  const filteredPending = state.selectedTableId
+    ? state.pendingRows.filter((r) => r.tableId === state.selectedTableId)
+    : state.pendingRows;
+
+  pendingSection.hidden = tables.length === 0;
+  $("pending-divider").hidden = tables.length === 0;
+  const tableEl = $("pending-table");
+  tableEl.columns = [
+    { key: "tableTitle", heading: "表名" },
+    { key: "id", heading: "ID" },
+    { key: "status", heading: "状态" },
+    { key: "summary", heading: "关键字段摘要" },
+  ];
+  tableEl.rows = filteredPending.map((r) => {
+    const badge = document.createElement("omg-badge");
+    badge.setAttribute("tone", r.status === "新增" ? "info" : "warning");
+    badge.textContent = r.status;
+    return {
+      key: r.key,
+      cells: {
+        tableTitle: r.tableTitle,
+        id: r.id,
+        status: badge,
+        summary: r.summary,
+      },
+    };
+  });
+
+  const implBtn = $("btn-implement-pending");
+  implBtn.textContent =
+    totalPending > 0 ? `一键生成待办提示词 (${totalPending})` : "一键生成待办提示词";
+}
+
+async function reloadAll() {
+  await Promise.all([readLocalRegistryAndPending(), refreshAuthStatus()]);
+  renderAuthSection();
+  renderRegistrySection();
+  await updateComposerContext();
+}
+
+async function runNativeWithBusy(buttonEl, command, input) {
+  if (buttonEl) buttonEl.busy = true;
+  showBanner("");
+  try {
+    const params = input !== undefined ? { command, input } : { command };
+    const res = await host.request("command.run", params);
+    await reloadAll();
+    if (Array.isArray(res?.warnings) && res.warnings.length > 0) {
+      showBanner(res.warnings.join("\n"), "warning");
+    }
+    return res;
+  } catch (err) {
+    const msg = err?.message || String(err);
+    showBanner(msg, "bad");
+    throw err;
+  } finally {
+    if (buttonEl) buttonEl.busy = false;
+  }
+}
+
+// Event bindings
+$("btn-sync").addEventListener("click", async () => {
+  try {
+    await runNativeWithBusy($("btn-sync"), "sync");
+    await toast("飞书电子表格双向同步完成", "success");
+  } catch {
+    // banner already shown
+  }
+});
+
+$("btn-open-master").addEventListener("click", () => {
+  void openInWorkspaceBrowser(state.registry.spreadsheetUrl);
+});
+
+$("btn-unbind-sheet").addEventListener("click", async () => {
+  try {
+    await runNativeWithBusy($("btn-unbind-sheet"), "bind", { mode: "unbind" });
+    await toast("已解除当前工作簿绑定", "success");
+  } catch {
+    // banner already shown
+  }
+});
+
+$("btn-create-sheet").addEventListener("click", async () => {
+  try {
+    const res = await runNativeWithBusy($("btn-create-sheet"), "bind", { mode: "create" });
+    await toast("已创建并绑定飞书电子表格", "success");
+    if (res?.spreadsheetUrl) {
+      await openInWorkspaceBrowser(res.spreadsheetUrl);
+    }
+  } catch {
+    // banner already shown
+  }
+});
+
+async function handleBindSheet() {
+  const url = $("input-bind-url").value.trim();
+  if (!url) {
+    showBanner("请先输入飞书电子表格链接或 Token。", "warning");
+    return;
+  }
+  try {
+    const res = await runNativeWithBusy($("btn-bind-sheet"), "bind", {
+      mode: "bind",
+      spreadsheetUrlOrId: url,
+    });
+    $("input-bind-url").value = "";
+    await toast("已绑定并同步飞书电子表格", "success");
+    if (res?.spreadsheetUrl) {
+      await openInWorkspaceBrowser(res.spreadsheetUrl);
+    }
+  } catch {
+    // banner already shown
+  }
+}
+
+$("btn-bind-sheet").addEventListener("click", () => void handleBindSheet());
+$("input-bind-url").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") void handleBindSheet();
+});
+
+const helpTipBtn = $("btn-help-tip");
+helpTipBtn.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    helpTipBtn.blur();
+  }
+});
+
+const tableSearchEl = $("input-table-search");
+tableSearchEl.addEventListener("input", () => {
+  state.tableQuery = tableSearchEl.value || "";
+  renderRegistrySection();
+});
+tableSearchEl.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && tableSearchEl.value) {
+    e.stopPropagation();
+    tableSearchEl.value = "";
+    state.tableQuery = "";
+    renderRegistrySection();
+  }
+});
+
+$("btn-implement-pending").addEventListener("click", async () => {
+  const btn = $("btn-implement-pending");
+  btn.busy = true;
+  showBanner("");
+  try {
+    if (state.registry.spreadsheetId && state.auth?.authenticated) {
+      await host.request("command.run", { command: "sync" });
+      await readLocalRegistryAndPending();
+      renderRegistrySection();
+    }
+    const targetRows = state.selectedTableId
+      ? state.pendingRows.filter((r) => r.tableId === state.selectedTableId)
+      : state.pendingRows;
+
+    const lines = [
+      "请使用玩法配置表插件工具（config_rows_query / config_rows_upsert），读取并实现以下状态为「新增」或「有更新」的配置行：",
+    ];
+    if (targetRows.length > 0) {
+      for (const r of targetRows.slice(0, 30)) {
+        lines.push(`- [${r.tableTitle} (${r.tableId})] id=${r.id} (${r.status})：${r.summary}`);
+      }
+      if (targetRows.length > 30) {
+        lines.push(`- …其余 ${targetRows.length - 30} 条请调用 config_rows_query 查询`);
+      }
+    } else {
+      lines.push("- 请先调用 config_sheets_sync 和 config_rows_query 检查是否有新增或有更新的配置行。");
+    }
+    lines.push(
+      "要求：在游戏代码中实现或更新对应玩法功能并接入 ./game-configs/runtime/ 下的配置数据；确认游戏内实际效果与表配置完全一致后，调用 config_rows_upsert(markImplementedIds) 将这些行标记为「已实现」并同步回飞书电子表格。",
+    );
+
+    await host.request("composer.fill", { text: lines.join("\n") });
+    await toast("已将待实现清单填入对话框，按发送即可交由 Agent 执行", "success");
+  } catch (err) {
+    showBanner(err?.message || String(err), "bad");
+  } finally {
+    btn.busy = false;
+  }
+});
+
+async function handleFillPlanPrompt() {
+  const idea = $("input-plan-prompt").value.trim();
+  const selected = state.registry.tables.find((t) => t.tableId === state.selectedTableId);
+  const focusNote = selected ? `（当前选中表：${selected.title} [${selected.tableId}]）` : "";
+  const prompt = idea
+    ? `请根据以下需求${focusNote}，调用 config_plan_tables / config_schema_update / config_rows_upsert 新增或对已有系统配置表重新生成与拆解（确保每张表包含中文 title、id 列与状态列：新增/有更新/已实现）并同步到飞书电子表格：\n${idea}`
+    : `请分析当前项目的游戏玩法${focusNote}，自动按模块分类拆解、创建或更新游戏配置表（确保每张表包含中文 title、id 列与状态列：新增/有更新/已实现），并同步到飞书电子表格。`;
+  await host.request("composer.fill", { text: prompt });
+  $("input-plan-prompt").value = "";
+  await toast("已将配置表改动提示词填入对话框", "success");
+}
+
+$("btn-fill-plan").addEventListener("click", () => void handleFillPlanPrompt());
+
+// Live reactivity on project file updates, toolbar commands, and panel reopen
+host.on("files", ({ paths }) => {
+  if (!paths || paths.some((p) => p.startsWith("game-configs/"))) {
+    void readLocalRegistryAndPending().then(() => {
+      renderAuthSection();
+      renderRegistrySection();
+      void updateComposerContext();
+    });
+  }
+});
+
+host.on("command", ({ command, error }) => {
+  if (error) {
+    showBanner(error, "bad");
+    return;
+  }
+  if (command === "sync") {
+    void reloadAll();
+  }
+});
+
+host.on("open", ({ state: openState }) => {
+  if (openState && typeof openState === "object" && openState.tableId) {
+    state.selectedTableId = String(openState.tableId);
+    renderRegistrySection();
+    void updateComposerContext();
+  }
+});
+
+window.addEventListener("focus", () => {
+  void reloadAll();
+});
+
+await reloadAll();

@@ -1,0 +1,33 @@
+{
+  "type": "object",
+  "properties": {
+    "tableId": {
+      "type": "string",
+      "description": "指定查询的表 tableId；留空则跨所有已创建的配置表查询"
+    },
+    "statuses": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "新增",
+          "有更新",
+          "已实现"
+        ]
+      },
+      "description": "按状态过滤，例如 [\"新增\", \"有更新\"] 仅返回需要 Agent 实现或改动的行"
+    },
+    "ids": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "按指定的行 id 列表精确查询"
+    },
+    "search": {
+      "type": "string",
+      "description": "关键词模糊匹配任意字段值"
+    }
+  },
+  "additionalProperties": false
+}

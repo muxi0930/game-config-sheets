@@ -1,0 +1,55 @@
+{
+  "type": "object",
+  "required": [
+    "tableId"
+  ],
+  "properties": {
+    "tableId": {
+      "type": "string",
+      "description": "目标配置表 tableId"
+    },
+    "rows": {
+      "type": "array",
+      "description": "要新增或更新的配置行（每行必须包含 id；新增行默认状态为「新增」；修改原为「已实现」行的业务字段时自动变为「有更新」）",
+      "items": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "新增",
+              "有更新",
+              "已实现"
+            ]
+          }
+        },
+        "additionalProperties": true
+      }
+    },
+    "markImplementedIds": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "当对应行已在游戏代码中实现且验证一致后，传入其 id 列表以批量将状态标记为「已实现」并更新已实现快照"
+    },
+    "deleteIds": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "可选：要删除的配置行 id 列表"
+    },
+    "syncToSheet": {
+      "type": "boolean",
+      "description": "是否立即将变更同步回飞书电子表格，默认 true"
+    }
+  },
+  "additionalProperties": false
+}

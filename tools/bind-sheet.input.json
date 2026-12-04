@@ -1,0 +1,26 @@
+{
+  "type": "object",
+  "required": [
+    "mode"
+  ],
+  "properties": {
+    "mode": {
+      "type": "string",
+      "enum": [
+        "create",
+        "bind",
+        "unbind"
+      ],
+      "description": "create：在飞书云端自动新建当前项目专属的电子表格；bind：绑定已有的飞书电子表格链接或 Token；unbind：解除当前项目的绑定"
+    },
+    "spreadsheetUrlOrId": {
+      "type": "string",
+      "description": "当 mode 为 bind 时传入的飞书电子表格完整 URL 或 Token"
+    },
+    "title": {
+      "type": "string",
+      "description": "当 mode 为 create 时的工作簿标题（留空默认使用项目名 + 游戏玩法配置表）"
+    }
+  },
+  "additionalProperties": false
+}
