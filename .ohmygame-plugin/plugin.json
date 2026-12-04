@@ -1,7 +1,7 @@
 {
   "$schema": "https://www.ohmygame.ai/schema/plugin-2.json",
   "id": "muxi0930/game-config-sheets",
-  "version": "0.3.23",
+  "version": "0.3.28",
   "engines": {
     "ohmygame-api": "^2.38.0"
   },
@@ -205,6 +205,7 @@
         "title": "%command.sync%",
         "run": {
           "native": "sync",
+          "input": "./tools/sheets-sync.input.json",
           "timeoutSeconds": 120
         }
       },

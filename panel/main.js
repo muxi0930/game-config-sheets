@@ -15,6 +15,7 @@ const state = {
   selectedTableId: "",
   tableQuery: "",
   pendingRows: [],
+  syncingTableIds: new Set(),
   nativeBlocked: false,
 };
 
@@ -374,7 +375,7 @@ function renderRegistrySection() {
       item.classList.add("selected-item");
     }
     item.addEventListener("click", (e) => {
-      if (e.target.closest("omg-button")) return;
+      if (e.target.closest("omg-button, button")) return;
       state.selectedTableId = state.selectedTableId === t.tableId ? "" : t.tableId;
       renderRegistrySection();
       void updateComposerContext();
@@ -408,8 +409,35 @@ function renderRegistrySection() {
       trailing.append(bDone);
     }
 
+    const isSyncing = state.syncingTableIds.has(t.tableId);
+    const syncBtn = document.createElement("omg-button");
+    syncBtn.setAttribute("variant", "secondary");
+    syncBtn.setAttribute("title", `仅双向同步「${chineseName}」`);
+    syncBtn.setAttribute("aria-label", `仅同步 ${chineseName}`);
+    syncBtn.textContent = "同步";
+    syncBtn.busy = isSyncing;
+    syncBtn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      if (state.syncingTableIds.has(t.tableId)) return;
+      state.syncingTableIds.add(t.tableId);
+      setButtonBusy(syncBtn, true);
+      try {
+        await runNativeWithBusy(syncBtn, "sync", { tableId: t.tableId });
+        state.syncingTableIds.delete(t.tableId);
+        renderRegistrySection();
+        await toast(`已完成「${chineseName}」双向同步`, "success");
+      } catch {
+        // banner already shown
+      } finally {
+        if (state.syncingTableIds.delete(t.tableId)) {
+          renderRegistrySection();
+        }
+      }
+    });
+    trailing.append(syncBtn);
+
     const openBtn = document.createElement("omg-button");
-    openBtn.setAttribute("variant", "primary");
+    openBtn.setAttribute("variant", "secondary");
     openBtn.textContent = "打开表 ↗";
     openBtn.addEventListener("click", (ev) => {
       ev.stopPropagation();
@@ -466,11 +494,20 @@ async function reloadAll() {
   await updateComposerContext();
 }
 
-async function runNativeWithBusy(buttonEl, command, input) {
-  if (buttonEl) {
-    if ("busy" in buttonEl) buttonEl.busy = true;
-    else buttonEl.disabled = true;
+function setButtonBusy(buttonEl, busy) {
+  if (!buttonEl) return;
+  if ("busy" in buttonEl) {
+    buttonEl.busy = busy;
+    return;
   }
+  buttonEl.disabled = busy;
+  buttonEl.classList.toggle("is-busy", busy);
+  if (busy) buttonEl.setAttribute("aria-busy", "true");
+  else buttonEl.removeAttribute("aria-busy");
+}
+
+async function runNativeWithBusy(buttonEl, command, input) {
+  setButtonBusy(buttonEl, true);
   showBanner("");
   try {
     const params = input !== undefined ? { command, input } : { command };
@@ -485,10 +522,7 @@ async function runNativeWithBusy(buttonEl, command, input) {
     showBanner(msg, "bad");
     throw err;
   } finally {
-    if (buttonEl) {
-      if ("busy" in buttonEl) buttonEl.busy = false;
-      else buttonEl.disabled = false;
-    }
+    setButtonBusy(buttonEl, false);
   }
 }
 

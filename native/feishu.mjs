@@ -599,6 +599,9 @@ export async function syncProjectWithFeishuSheets({
   const tablesToSync = targetTableId
     ? registry.tables.filter((t) => t.tableId === targetTableId)
     : [...registry.tables];
+  if (targetTableId && tablesToSync.length === 0) {
+    throw new Error(`未找到配置表: ${targetTableId}`);
+  }
 
   const desiredTabs = [
     { title: REGISTRY_SHEET_TITLE, sheetGid: registry.registrySheetGid },
