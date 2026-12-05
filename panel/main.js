@@ -15,6 +15,7 @@ const state = {
   selectedTableId: "",
   tableQuery: "",
   pendingRows: [],
+  deselectedPendingKeys: new Set(),
   syncingTableIds: new Set(),
   nativeBlocked: false,
 };
@@ -211,6 +212,12 @@ async function readLocalRegistryAndPending() {
     }
   }
   state.pendingRows = pending;
+  const activePendingKeys = new Set(pending.map((r) => r.key));
+  for (const key of state.deselectedPendingKeys) {
+    if (!activePendingKeys.has(key)) {
+      state.deselectedPendingKeys.delete(key);
+    }
+  }
 
   if (
     state.selectedTableId &&
@@ -452,28 +459,40 @@ function renderRegistrySection() {
 
   listEl.replaceChildren(...items);
 
-  // Render scrollable pending preview table
+  // Render scrollable pending preview table with row checkboxes
   const pendingSection = $("pending-section");
-  const filteredPending = state.selectedTableId
-    ? state.pendingRows.filter((r) => r.tableId === state.selectedTableId)
-    : state.pendingRows;
+  const filteredPending = getFilteredPendingRows();
 
   pendingSection.hidden = tables.length === 0;
   $("pending-divider").hidden = tables.length === 0;
   const tableEl = $("pending-table");
   tableEl.columns = [
+    { key: "select", heading: "", width: "36px" },
     { key: "tableTitle", heading: "表名" },
     { key: "id", heading: "ID" },
     { key: "status", heading: "状态" },
     { key: "summary", heading: "关键字段摘要" },
   ];
   tableEl.rows = filteredPending.map((r) => {
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.className = "pending-row-check";
+    check.dataset.rowKey = r.key;
+    check.checked = !state.deselectedPendingKeys.has(r.key);
+    check.setAttribute("aria-label", `选择 ${r.tableTitle} ${r.id}`);
+    check.addEventListener("change", () => {
+      if (check.checked) state.deselectedPendingKeys.delete(r.key);
+      else state.deselectedPendingKeys.add(r.key);
+      updatePendingActionButtons();
+    });
+
     const badge = document.createElement("omg-badge");
     badge.setAttribute("tone", r.status === "新增" ? "info" : "warning");
     badge.textContent = r.status;
     return {
       key: r.key,
       cells: {
+        select: check,
         tableTitle: r.tableTitle,
         id: r.id,
         status: badge,
@@ -482,9 +501,27 @@ function renderRegistrySection() {
     };
   });
 
+  updatePendingActionButtons();
+}
+
+function getFilteredPendingRows() {
+  return state.selectedTableId
+    ? state.pendingRows.filter((r) => r.tableId === state.selectedTableId)
+    : state.pendingRows;
+}
+
+function updatePendingActionButtons() {
+  const filteredPending = getFilteredPendingRows();
+  const selectedCount = filteredPending.filter(
+    (r) => !state.deselectedPendingKeys.has(r.key),
+  ).length;
+  const hasRows = filteredPending.length > 0;
+
+  $("btn-pending-select-all").disabled = !hasRows;
+  $("btn-pending-invert").disabled = !hasRows;
+
   const implBtn = $("btn-implement-pending");
-  implBtn.textContent =
-    totalPending > 0 ? `一键生成待办提示词 (${totalPending})` : "一键生成待办提示词";
+  implBtn.textContent = hasRows ? `一键生成待办提示词 (${selectedCount})` : "一键生成待办提示词";
 }
 
 async function reloadAll() {
@@ -616,29 +653,58 @@ tableSearchEl.addEventListener("keydown", (e) => {
   }
 });
 
+$("btn-pending-select-all").addEventListener("click", () => {
+  const filteredPending = getFilteredPendingRows();
+  for (const r of filteredPending) {
+    state.deselectedPendingKeys.delete(r.key);
+  }
+  for (const check of $("pending-table").querySelectorAll(".pending-row-check")) {
+    check.checked = true;
+  }
+  updatePendingActionButtons();
+});
+
+$("btn-pending-invert").addEventListener("click", () => {
+  const filteredPending = getFilteredPendingRows();
+  for (const r of filteredPending) {
+    if (state.deselectedPendingKeys.has(r.key)) {
+      state.deselectedPendingKeys.delete(r.key);
+    } else {
+      state.deselectedPendingKeys.add(r.key);
+    }
+  }
+  for (const check of $("pending-table").querySelectorAll(".pending-row-check")) {
+    check.checked = !state.deselectedPendingKeys.has(check.dataset.rowKey || "");
+  }
+  updatePendingActionButtons();
+});
+
 $("btn-implement-pending").addEventListener("click", async () => {
   const btn = $("btn-implement-pending");
   btn.busy = true;
   showBanner("");
   try {
-    if (state.registry.spreadsheetId && state.auth?.authenticated) {
-      await host.request("command.run", { command: "sync" });
-      await readLocalRegistryAndPending();
-      renderRegistrySection();
+    await readLocalRegistryAndPending();
+    renderRegistrySection();
+    const filteredPending = getFilteredPendingRows();
+    const chosenRows = filteredPending.filter(
+      (r) => !state.deselectedPendingKeys.has(r.key),
+    );
+
+    if (filteredPending.length > 0 && chosenRows.length === 0) {
+      await toast("请至少勾选一条要实现的待办配置行", "warning");
+      return;
     }
-    const targetRows = state.selectedTableId
-      ? state.pendingRows.filter((r) => r.tableId === state.selectedTableId)
-      : state.pendingRows;
 
     const lines = [
-      "请使用玩法配置表插件工具（config_rows_query / config_rows_upsert），读取并实现以下状态为「新增」或「有更新」的配置行：",
+      "请使用玩法配置表插件工具（config_rows_query / config_rows_upsert），仅读取并实现以下已勾选的「新增」或「有更新」配置行：",
     ];
-    if (targetRows.length > 0) {
-      for (const r of targetRows.slice(0, 30)) {
+    if (chosenRows.length > 0) {
+      for (const r of chosenRows.slice(0, 50)) {
         lines.push(`- [${r.tableTitle} (${r.tableId})] id=${r.id} (${r.status})：${r.summary}`);
       }
-      if (targetRows.length > 30) {
-        lines.push(`- …其余 ${targetRows.length - 30} 条请调用 config_rows_query 查询`);
+      if (chosenRows.length > 50) {
+        lines.push(`- …其余已勾选 ${chosenRows.length - 50} 条请调用 config_rows_query 查询`);
       }
     } else {
       lines.push(
@@ -646,12 +712,12 @@ $("btn-implement-pending").addEventListener("click", async () => {
       );
     }
     lines.push(
-      "要求：在游戏代码中实现或更新对应玩法功能并接入 ./game-configs/runtime/ 下的配置数据；确认游戏内实际效果与表配置完全一致后，调用 config_rows_upsert(markImplementedIds) 将这些行标记为「已实现」并同步回飞书电子表格。",
-      "注意：状态为「规划中」的配置行仅做前期规划，切勿在本次任务中实现，也不要改动其「规划中」状态。",
+      "要求：仅对上述列出的配置行在游戏代码中完成实现或更新，并接入 ./game-configs/runtime/ 下的配置数据；确认游戏内实际效果与表配置完全一致后，调用 config_rows_upsert(markImplementedIds) 将这些行标记为「已实现」并同步回飞书电子表格。",
+      "注意：未在以上清单中的待办行以及状态为「规划中」的配置行，本次均暂不实现，也不要改动其状态。",
     );
 
     await host.request("composer.fill", { text: lines.join("\n") });
-    await toast("已将待实现清单填入对话框，按发送即可交由 Agent 执行", "success");
+    await toast("已将已勾选的待实现清单填入对话框，按发送即可交由 Agent 执行", "success");
   } catch (err) {
     showBanner(err?.message || String(err), "bad");
   } finally {

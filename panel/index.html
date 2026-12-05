@@ -84,14 +84,22 @@
 
       <!-- 2. 待实现行预览 -->
       <omg-section id="pending-section" heading="待实现行预览（新增 / 有更新）" hidden>
-        <omg-button slot="actions" id="btn-implement-pending" variant="primary">
-          一键生成待办提示词
-        </omg-button>
-        <omg-card>
-          <div id="pending-scroll" class="pending-scroll" role="region" aria-label="待实现配置行列表">
-            <omg-table id="pending-table" label="待实现配置行" empty-label="暂无待实现配置行（仅展示 新增 / 有更新）"></omg-table>
-          </div>
-        </omg-card>
+        <omg-stack gap="2">
+          <omg-card>
+            <div id="pending-scroll" class="pending-scroll" role="region" aria-label="待实现配置行列表">
+              <omg-table id="pending-table" label="待实现配置行" empty-label="暂无待实现配置行（仅展示 新增 / 有更新）"></omg-table>
+            </div>
+          </omg-card>
+          <omg-stack direction="row" align="center" justify="between" gap="2" wrap>
+            <omg-stack direction="row" align="center" gap="2" wrap>
+              <omg-button id="btn-pending-select-all" variant="secondary">全选</omg-button>
+              <omg-button id="btn-pending-invert" variant="secondary">反选</omg-button>
+            </omg-stack>
+            <omg-button id="btn-implement-pending" variant="primary">
+              一键生成待办提示词
+            </omg-button>
+          </omg-stack>
+        </omg-stack>
       </omg-section>
 
       <omg-divider class="section-divider"></omg-divider>
