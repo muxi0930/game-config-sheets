@@ -529,8 +529,16 @@ async function runNativeWithBusy(buttonEl, command, input) {
 // Event bindings
 $("btn-sync").addEventListener("click", async () => {
   try {
-    await runNativeWithBusy($("btn-sync"), "sync");
-    await toast("飞书电子表格双向同步完成", "success");
+    const res = await runNativeWithBusy($("btn-sync"), "sync");
+    const stats = res?.stats;
+    if (stats && typeof stats.skippedTables === "number") {
+      await toast(
+        `双向同步完成（推送 ${stats.pushedTables} 张，无变化跳过 ${stats.skippedTables} 张）`,
+        "success",
+      );
+    } else {
+      await toast("飞书电子表格双向同步完成", "success");
+    }
   } catch {
     // banner already shown
   }

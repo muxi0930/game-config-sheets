@@ -1,6 +1,6 @@
 {
   "name": "@muxi0930/game-config-sheets",
-  "version": "0.3.28",
+  "version": "0.3.29",
   "description": "尝试探索结合 Agent 和面向系统配置的游戏开发模式，按玩法/模块/系统自动拆解或创建游戏配置，双向同步云表格（飞书表格），并追踪表内数据行状态，命令 Agent 系统性实现需求。",
   "keywords": [
     "ohmygame-plugin"
@@ -19,6 +19,6 @@
     "pack": "ohmygame-plugin pack"
   },
   "devDependencies": {
-    "@ohmygame/plugin-cli": "^2.38.0"
+    "@ohmygame/plugin-cli": "^2.39.0"
   }
 }
