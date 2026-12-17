@@ -1,171 +1,138 @@
 <!doctype html>
-<html lang="zh-CN">
+<html>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>游戏玩法配置表</title>
+    <title>Game Config Sheets</title>
     <link rel="stylesheet" href="/_ohmygame/plugin-ui.css" />
     <link rel="stylesheet" href="./style.css" />
     <script type="module" src="/_ohmygame/ui/1/index.js"></script>
     <script type="module" src="./main.js"></script>
   </head>
   <body>
-    <omg-page>
-      <header class="page-header">
-        <div class="page-header-top">
-          <div class="page-title-row">
-            <h1 class="page-title">玩法配置表</h1>
-            <div class="help-tip-wrap">
-              <button
-                type="button"
-                id="btn-help-tip"
-                class="help-badge"
-                aria-label="如何使用"
-                aria-describedby="help-popover"
-              >?</button>
-              <div id="help-popover" class="help-popover" role="tooltip">
-                <div class="help-popover-title">如何使用？</div>
-                <ol class="help-popover-list">
-                  <li>到设置配好飞书授权；</li>
-                  <li>点击最下方一键创建总表；</li>
-                  <li>根据需要修改已创建的配置表的行数据，并修改标签为"已修改"，回到插件点击"双向同步"；</li>
-                  <li>点击一键生成待办提示词；</li>
-                  <li>点击发送。</li>
-                </ol>
-              </div>
-            </div>
-          </div>
-          <omg-button id="btn-sync" variant="primary">一键双向同步</omg-button>
+    <omg-panel>
+      <omg-status slot="header" id="auth-status" tone="neutral"></omg-status>
+      <span slot="header" class="header-spacer"></span>
+      <omg-popover slot="header" id="help-popover" placement="bottom-end">
+        <div class="help-content">
+          <div id="help-title" class="help-title"></div>
+          <ol id="help-list" class="help-list"></ol>
         </div>
-        <p class="page-desc">自动追踪云表格中的新增与改动，记得手动修改表格后使用「双向一键同步」</p>
-      </header>
+      </omg-popover>
+      <omg-button slot="header" id="btn-sync" variant="primary" size="sm"></omg-button>
 
-      <omg-banner id="notice-banner" tone="warning" hidden></omg-banner>
+      <omg-stack gap="4" class="panel-body">
+        <omg-banner id="notice-banner" tone="info" hidden></omg-banner>
 
-      <!-- 1. 当前项目已创建配置表目录 (Registry) -->
-      <omg-section id="registry-section" heading="已创建配置表">
-        <omg-badge slot="actions" id="total-pending-badge" tone="neutral">0 待实现</omg-badge>
+        <!-- 1. Created Config Tables Registry -->
+        <omg-section id="registry-section">
+          <omg-badge slot="actions" id="total-pending-badge" tone="neutral"></omg-badge>
 
-        <omg-empty
-          id="empty-tables"
-          heading="当前项目暂无配置表"
-          description="在下方输入玩法构想让 Agent 自动拆解建表，或绑定已有飞书配置表。"
-        ></omg-empty>
+          <omg-empty id="empty-tables"></omg-empty>
 
-        <omg-card id="tables-browser" hidden>
-          <omg-stack gap="2">
-            <div class="tables-toolbar">
-              <omg-input
-                id="input-table-search"
-                class="tables-search-input"
-                type="search"
-                placeholder="搜索表名、ID 或分类…"
-                aria-label="搜索已创建配置表"
-              ></omg-input>
-              <span id="tables-match-count" class="subtle-text tables-match-count"></span>
-            </div>
-
-            <omg-divider></omg-divider>
-
-            <div id="tables-scroll" class="tables-scroll" role="region" aria-label="已创建配置表列表">
-              <omg-list id="tables-list"></omg-list>
-              <omg-empty
-                id="empty-search-tables"
-                heading="未找到匹配的配置表"
-                description="请尝试其他表名、英文 ID 或分类关键词。"
-                hidden
-              ></omg-empty>
-            </div>
-          </omg-stack>
-        </omg-card>
-      </omg-section>
-
-      <omg-divider id="pending-divider" class="section-divider" hidden></omg-divider>
-
-      <!-- 2. 待实现行预览 -->
-      <omg-section id="pending-section" heading="待实现行预览（新增 / 有更新）" hidden>
-        <omg-stack gap="2">
-          <omg-card>
-            <div id="pending-scroll" class="pending-scroll" role="region" aria-label="待实现配置行列表">
-              <omg-table id="pending-table" label="待实现配置行" empty-label="暂无待实现配置行（仅展示 新增 / 有更新）"></omg-table>
-            </div>
-          </omg-card>
-          <omg-stack direction="row" align="center" justify="between" gap="2" wrap>
-            <omg-stack direction="row" align="center" gap="2" wrap>
-              <omg-button id="btn-pending-select-all" variant="secondary">全选</omg-button>
-              <omg-button id="btn-pending-invert" variant="secondary">反选</omg-button>
-            </omg-stack>
-            <omg-button id="btn-implement-pending" variant="primary">
-              一键生成待办提示词
-            </omg-button>
-          </omg-stack>
-        </omg-stack>
-      </omg-section>
-
-      <omg-divider class="section-divider"></omg-divider>
-
-      <!-- 3. 新增(或对已有)系统/配置表重新生成或拆解 -->
-      <omg-section heading="新增(或对已有)系统/配置表重新生成或拆解">
-        <omg-stack gap="2">
-          <omg-textarea
-            id="input-plan-prompt"
-            rows="3"
-            placeholder="例如：这是一个肉鸽幸存者游戏，请帮我拆解技能表、强化词条表、随机奇遇事件表和局外成长系统表…"
-            aria-label="玩法配置拆解需求"
-          ></omg-textarea>
-          <omg-stack direction="row" justify="end">
-            <omg-button id="btn-fill-plan" variant="primary">生成配置表改动提示词</omg-button>
-          </omg-stack>
-        </omg-stack>
-      </omg-section>
-
-      <omg-divider class="section-divider"></omg-divider>
-
-      <!-- 4. 状态与总表配置 -->
-      <omg-section heading="状态与总表配置">
-        <omg-card>
-          <omg-stack gap="3">
-            <omg-status id="auth-status" tone="neutral">检查中…</omg-status>
-
-            <omg-divider></omg-divider>
-
-            <!-- 已绑定工作簿视图 -->
-            <div id="bound-sheet-box" hidden>
-              <omg-stack gap="2">
-                <omg-stack direction="row" align="center" justify="between" wrap>
-                  <omg-stack direction="row" align="center" gap="2" wrap>
-                    <omg-badge tone="info">飞书表格</omg-badge>
-                    <span id="sheet-title" class="sheet-title">未命名工作簿</span>
-                  </omg-stack>
-                  <omg-stack direction="row" gap="2" wrap>
-                    <omg-button id="btn-open-master" variant="primary">打开总表 ↗</omg-button>
-                    <omg-button id="btn-unbind-sheet" variant="primary">解绑</omg-button>
-                  </omg-stack>
-                </omg-stack>
-                <span id="last-synced" class="subtle-text">尚未同步</span>
-                <omg-stack direction="row" gap="2" wrap class="bound-extra-actions">
-                  <button type="button" id="btn-reset-regenerate" class="btn-danger-outline"><span class="btn-label">删除所有配置并重新生成</span></button>
-                  <omg-button id="btn-init-plan" variant="primary">一键生成初始化提示词</omg-button>
-                </omg-stack>
-              </omg-stack>
-            </div>
-
-            <!-- 未绑定工作簿视图 -->
-            <div id="unbound-sheet-box">
-              <div class="unbound-row">
-                <omg-button id="btn-create-sheet" variant="primary">一键创建总表</omg-button>
+          <omg-card id="tables-browser" hidden>
+            <omg-stack gap="2">
+              <div class="tables-toolbar">
                 <omg-input
-                  id="input-bind-url"
-                  class="unbound-input"
-                  placeholder="绑定已有：粘贴飞书表格链接或 Token"
-                  aria-label="绑定已有飞书电子表格链接或 Token"
+                  id="input-table-search"
+                  class="tables-search-input"
+                  type="search"
+                  size="sm"
                 ></omg-input>
-                <omg-button id="btn-bind-sheet" variant="primary">绑定</omg-button>
+                <span id="tables-match-count" class="subtle-text tables-match-count"></span>
               </div>
-            </div>
+
+              <omg-divider></omg-divider>
+
+              <div id="tables-scroll" class="tables-scroll" role="region">
+                <omg-list id="tables-list"></omg-list>
+                <omg-empty id="empty-search-tables" hidden></omg-empty>
+              </div>
+            </omg-stack>
+          </omg-card>
+        </omg-section>
+
+        <omg-divider id="pending-divider" hidden></omg-divider>
+
+        <!-- 2. Pending Rows Preview -->
+        <omg-section id="pending-section" hidden>
+          <omg-stack gap="2">
+            <omg-card>
+              <div id="pending-scroll" class="pending-scroll" role="region">
+                <omg-table id="pending-table"></omg-table>
+              </div>
+            </omg-card>
+            <omg-stack direction="row" align="center" justify="between" gap="2" wrap>
+              <omg-stack direction="row" align="center" gap="2" wrap>
+                <omg-button id="btn-pending-select-all" variant="secondary" size="sm"></omg-button>
+                <omg-button id="btn-pending-invert" variant="secondary" size="sm"></omg-button>
+              </omg-stack>
+              <omg-button id="btn-implement-pending" variant="secondary" size="sm"></omg-button>
+            </omg-stack>
           </omg-stack>
-        </omg-card>
-      </omg-section>
-    </omg-page>
+        </omg-section>
+
+        <omg-divider></omg-divider>
+
+        <!-- 3. Plan / Decompose Tables -->
+        <omg-section id="plan-section">
+          <omg-stack gap="2">
+            <omg-textarea id="input-plan-prompt" rows="3"></omg-textarea>
+            <omg-stack direction="row" justify="end">
+              <omg-button id="btn-fill-plan" variant="secondary" size="sm"></omg-button>
+            </omg-stack>
+          </omg-stack>
+        </omg-section>
+
+        <omg-divider></omg-divider>
+
+        <!-- 4. Workbook & Connection -->
+        <omg-section id="workbook-section">
+          <omg-card>
+            <omg-stack gap="3">
+              <!-- Bound Workbook -->
+              <div id="bound-sheet-box" hidden>
+                <omg-stack gap="2">
+                  <omg-stack direction="row" align="center" justify="between" gap="2" wrap>
+                    <omg-stack direction="row" align="center" gap="2" wrap>
+                      <omg-badge id="sheet-provider-badge" tone="info"></omg-badge>
+                      <span id="sheet-title" class="sheet-title"></span>
+                    </omg-stack>
+                    <omg-stack direction="row" gap="2" wrap>
+                      <omg-button id="btn-open-master" variant="secondary" size="sm"></omg-button>
+                      <omg-button id="btn-unbind-sheet" variant="ghost" size="sm"></omg-button>
+                    </omg-stack>
+                  </omg-stack>
+                  <span id="last-synced" class="subtle-text"></span>
+                  <omg-stack direction="row" gap="2" wrap class="bound-extra-actions">
+                    <omg-button id="btn-reset-regenerate" variant="danger" size="sm"></omg-button>
+                    <omg-button id="btn-init-plan" variant="secondary" size="sm"></omg-button>
+                  </omg-stack>
+                </omg-stack>
+              </div>
+
+              <!-- Unbound Workbook -->
+              <div id="unbound-sheet-box">
+                <omg-stack gap="2">
+                  <div class="unbound-row">
+                    <omg-button id="btn-create-sheet" variant="secondary" size="sm"></omg-button>
+                    <omg-input id="input-bind-url" class="unbound-input" size="sm"></omg-input>
+                    <omg-button id="btn-bind-sheet" variant="secondary" size="sm"></omg-button>
+                  </div>
+                  <p id="settings-hint" class="subtle-text"></p>
+                </omg-stack>
+              </div>
+            </omg-stack>
+          </omg-card>
+        </omg-section>
+      </omg-stack>
+    </omg-panel>
+
+    <!-- Reset confirmation dialog -->
+    <omg-dialog id="confirm-reset-dialog">
+      <p id="confirm-reset-message" class="dialog-body-text"></p>
+      <omg-button slot="footer" id="btn-cancel-reset" variant="secondary"></omg-button>
+      <omg-button slot="footer" id="btn-confirm-reset" variant="danger"></omg-button>
+    </omg-dialog>
   </body>
 </html>

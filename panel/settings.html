@@ -1,0 +1,64 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Feishu Config</title>
+    <link rel="stylesheet" href="/_ohmygame/plugin-ui.css" />
+    <link rel="stylesheet" href="./style.css" />
+    <script type="module" src="/_ohmygame/ui/1/index.js"></script>
+    <script type="module" src="./settings.js"></script>
+  </head>
+  <body>
+    <omg-page id="settings-page">
+      <omg-stack gap="4">
+        <omg-banner id="status-banner" tone="info" hidden></omg-banner>
+
+        <omg-disclosure id="guide-disclosure">
+          <ol id="guide-list" class="guide-list"></ol>
+        </omg-disclosure>
+
+        <omg-section id="credentials-section">
+          <omg-status slot="actions" id="config-status" tone="neutral"></omg-status>
+          <omg-card>
+            <omg-stack gap="3">
+              <omg-input id="feishu-app-id" placeholder="cli_xxxxxxxxxxxxxxxx"></omg-input>
+
+              <omg-stack gap="1">
+                <omg-input id="feishu-app-secret" type="password"></omg-input>
+                <omg-stack direction="row" align="center" justify="between" gap="2" wrap>
+                  <span id="secret-state" class="subtle-text"></span>
+                  <omg-button id="btn-clear-secret" variant="ghost" size="sm" hidden></omg-button>
+                </omg-stack>
+              </omg-stack>
+
+              <omg-input id="feishu-owner" placeholder="name@company.com / ou_..."></omg-input>
+
+              <omg-select id="feishu-domain" value="feishu">
+                <option value="feishu">Feishu (open.feishu.cn)</option>
+                <option value="lark">Lark (open.larksuite.com)</option>
+              </omg-select>
+            </omg-stack>
+          </omg-card>
+        </omg-section>
+
+        <omg-section id="workbook-section">
+          <omg-card>
+            <omg-input
+              id="default-sheet-url"
+              placeholder="https://xxx.feishu.cn/sheets/..."
+            ></omg-input>
+          </omg-card>
+        </omg-section>
+
+        <omg-stack direction="row" align="center" justify="between" gap="2" wrap>
+          <span id="storage-note" class="subtle-text"></span>
+          <omg-stack direction="row" gap="2">
+            <omg-button id="btn-test" variant="secondary"></omg-button>
+            <omg-button id="btn-save" variant="primary"></omg-button>
+          </omg-stack>
+        </omg-stack>
+      </omg-stack>
+    </omg-page>
+  </body>
+</html>

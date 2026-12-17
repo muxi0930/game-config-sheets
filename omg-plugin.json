@@ -1,0 +1,63 @@
+{
+  "name": "game-config-sheets",
+  "displayName": {
+    "en": "Game Config Sheets (Feishu)",
+    "zh-CN": "游戏玩法配置表 (飞书表格)"
+  },
+  "version": "0.4.0",
+  "minAppVersion": "0.0.0-beta.6",
+  "description": {
+    "en": "Decompose gameplay into config tables, sync two-way with Feishu Sheets, track row status, and drive Agent implementation.",
+    "zh-CN": "尝试探索结合 Agent 和面向系统配置的游戏开发模式，按玩法/模块/系统自动拆解或创建游戏配置，双向同步云表格（飞书表格），并追踪表内数据行状态，命令 Agent 系统性实现需求。"
+  },
+  "about": {
+    "en": "Provides gameplay config table registry management and Feishu Sheets collaboration. Agents can decompose skills, buffs, random events, and system modules into structured tables; designers can edit directly in the built-in browser; uses Feishu tenant_access_token via App ID & App Secret without browser login; tracks per-row implementation snapshots (New / Updated / Implemented / Planning) and exports runtime JSON under ./game-configs/runtime/.",
+    "zh-CN": "为游戏项目提供配置表目录管理与飞书电子表格协同工作流。支持 Agent 根据玩法需求自动分类拆解技能表、强化效果表、随机事件表、系统模块表等；玩家可在工作区内置浏览器直接打开飞书电子表格定制字段与填表；仅需在设置填写飞书自建应用 App ID 与 App Secret 即可免网页登录自动建表与双向同步；自动追踪每行 id 的「新增 / 有更新 / 已实现 / 规划中」状态闭环并导出游戏运行时 JSON 数据。"
+  },
+  "categories": [
+    "design",
+    "workflow",
+    "integration"
+  ],
+  "icon": "assets/icon.svg",
+  "uses": [
+    "browser_open"
+  ],
+  "skills": "skills",
+  "entries": "./entries.mjs",
+  "pages": [
+    {
+      "id": "main",
+      "place": "project",
+      "file": "panel/index.html",
+      "title": {
+        "en": "Config Sheets",
+        "zh-CN": "玩法配置表"
+      },
+      "area": "right"
+    },
+    {
+      "id": "settings",
+      "place": "settings",
+      "file": "panel/settings.html",
+      "title": {
+        "en": "Feishu Config",
+        "zh-CN": "飞书配置"
+      }
+    }
+  ],
+  "try": [
+    {
+      "en": "Plan and create skill, buff, random event, and system module config tables for a roguelike action game and sync to Feishu Sheets",
+      "zh-CN": "根据肉鸽动作游戏需求，拆解并创建技能表、强化效果表、随机事件表和系统模块表，同步到飞书电子表格"
+    },
+    {
+      "en": "Sync the latest config from Feishu Sheets, implement all New and Updated rows in game code, and mark them Implemented",
+      "zh-CN": "从飞书电子表格同步最新配置，将所有状态为新增和有更新的行在游戏代码里实现，完成后标记为已实现"
+    },
+    {
+      "en": "Add element type and cooldown columns to the skill table and populate 5 starter skill rows",
+      "zh-CN": "为技能表新增元素类型和冷却秒数字段，并补充 5 条初始技能配置"
+    }
+  ]
+}

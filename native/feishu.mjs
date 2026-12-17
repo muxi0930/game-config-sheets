@@ -28,9 +28,7 @@ async function mapWithConcurrency(items, concurrency, worker, signal) {
 
   async function runWorker() {
     while (nextIndex < items.length) {
-      if (signal?.aborted) {
-        throw new Error("操作已取消");
-      }
+      if (signal?.aborted) throw new Error("操作已取消");
       const idx = nextIndex++;
       results[idx] = await worker(items[idx], idx);
     }
@@ -60,11 +58,9 @@ export function gridsEqual(a, b) {
   const normB = trimGridTrailingEmpty(b);
   if (normA.length !== normB.length) return false;
   for (let r = 0; r < normA.length; r++) {
-    const rowA = normA[r];
-    const rowB = normB[r];
-    if (rowA.length !== rowB.length) return false;
-    for (let c = 0; c < rowA.length; c++) {
-      if (rowA[c] !== rowB[c]) return false;
+    if (normA[r].length !== normB[r].length) return false;
+    for (let c = 0; c < normA[r].length; c++) {
+      if (normA[r][c] !== normB[r][c]) return false;
     }
   }
   return true;
@@ -91,10 +87,12 @@ function tableSnapshotSignature(tableDoc) {
 }
 
 export function sanitizeFeishuSheetTitle(title) {
-  return String(title || "Sheet")
-    .replace(/[/\\?*[\]:]/g, "_")
-    .trim()
-    .slice(0, 100) || "Sheet";
+  return (
+    String(title || "Sheet")
+      .replace(/[/\\?*[\]:]/g, "_")
+      .trim()
+      .slice(0, 100) || "Sheet"
+  );
 }
 
 export function colIndexToLetter(index) {
@@ -123,7 +121,7 @@ function formatFeishuError(status, json, fallbackText) {
   return `飞书 Sheets API 错误 (${status}${code ? `, code ${code}` : ""}): ${msg}`;
 }
 
-async function sleep(ms, signal) {
+function sleep(ms, signal) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(resolve, ms);
     if (signal) {
@@ -139,45 +137,194 @@ async function sleep(ms, signal) {
   });
 }
 
-async function feishuRequest(
-  accessToken,
-  urlPath,
-  { domain = "feishu", method = "GET", body, signal, retries = 2 } = {},
-) {
+function createFeishuClient({ accessToken, domain = "feishu", fetchFn = globalThis.fetch, signal }) {
   const apiBase = getFeishuApiBase(domain);
-  const res = await fetch(`${apiBase}${urlPath}`, {
-    method,
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      "Content-Type": "application/json; charset=utf-8",
-    },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-    signal,
-  });
-  const json = await res.json().catch(() => ({}));
+  const hostOrigin = domain === "lark" ? "https://larksuite.com" : "https://feishu.cn";
 
-  if ((res.status === 429 || json?.code === 99991400) && retries > 0) {
-    const resetSec = Number(res.headers?.get?.("x-ogw-ratelimit-reset") || 1);
-    const delayMs = Math.min(Math.max(resetSec, 1), 5) * 1000;
-    await sleep(delayMs, signal);
-    return feishuRequest(accessToken, urlPath, {
-      domain,
+  async function req(urlPath, { method = "GET", body, retries = 2 } = {}) {
+    if (signal?.aborted) throw new Error("操作已取消");
+    const res = await fetchFn(`${apiBase}${urlPath}`, {
       method,
-      body,
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json; charset=utf-8",
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
       signal,
-      retries: retries - 1,
     });
+    const json = await res.json().catch(() => ({}));
+
+    if ((res.status === 429 || json?.code === 99991400) && retries > 0) {
+      const resetSec = Number(res.headers?.get?.("x-ogw-ratelimit-reset") || 1);
+      await sleep(Math.min(Math.max(resetSec, 1), 5) * 1000, signal);
+      return req(urlPath, { method, body, retries: retries - 1 });
+    }
+
+    if (!res.ok || (json && typeof json.code === "number" && json.code !== 0)) {
+      throw new Error(formatFeishuError(res.status, json, res.statusText));
+    }
+    return json.data ?? json;
   }
 
-  if (!res.ok || (json && typeof json.code === "number" && json.code !== 0)) {
-    throw new Error(formatFeishuError(res.status, json, res.statusText));
+  async function getMetadata(spreadsheetToken) {
+    const enc = encodeURIComponent(spreadsheetToken);
+    const [infoData, sheetsData] = await Promise.all([
+      req(`/sheets/v3/spreadsheets/${enc}`),
+      req(`/sheets/v3/spreadsheets/${enc}/sheets/query`),
+    ]);
+    const sp = infoData?.spreadsheet || infoData || {};
+    const baseUrl =
+      (sp.url ? String(sp.url).split("?")[0] : "") || `${hostOrigin}/sheets/${spreadsheetToken}`;
+    const sheets = (sheetsData?.sheets || []).map((s) => ({
+      sheetId: s.sheet_id,
+      title: s.title || "",
+      index: s.index ?? 0,
+      rowCount: s.grid_properties?.row_count ?? 200,
+      columnCount: s.grid_properties?.column_count ?? 26,
+    }));
+    return { spreadsheetId: spreadsheetToken, title: sp.title || "", baseUrl, sheets };
   }
-  return json.data ?? json;
+
+  async function ensureSheets(spreadsheetToken, desiredTabs, existingMeta) {
+    const byTitle = new Map(existingMeta.sheets.map((s) => [s.title, s.sheetId]));
+    const bySheetId = new Map(existingMeta.sheets.map((s) => [s.sheetId, s]));
+    const requests = [];
+
+    for (const item of desiredTabs) {
+      const rawTitle = typeof item === "string" ? item : item.title;
+      const knownGid = typeof item === "object" && item ? item.sheetGid : null;
+      if (knownGid && bySheetId.has(knownGid)) continue;
+      const title = sanitizeFeishuSheetTitle(rawTitle);
+      if (!byTitle.has(title)) {
+        requests.push({ addSheet: { properties: { title } } });
+      }
+    }
+
+    if (requests.length > 0) {
+      const enc = encodeURIComponent(spreadsheetToken);
+      const resp = await req(`/sheets/v2/spreadsheets/${enc}/sheets_batch_update`, {
+        method: "POST",
+        body: { requests },
+      });
+      const freezeRequests = [];
+      for (const reply of resp?.replies || []) {
+        const props = reply?.addSheet?.properties;
+        const sheetId = props?.sheetId || props?.sheet_id;
+        if (props?.title && sheetId) {
+          byTitle.set(props.title, sheetId);
+          bySheetId.set(sheetId, { sheetId, title: props.title });
+          freezeRequests.push({ updateSheet: { properties: { sheetId, frozenRowCount: 1 } } });
+        }
+      }
+      if (freezeRequests.length > 0) {
+        await req(`/sheets/v2/spreadsheets/${enc}/sheets_batch_update`, {
+          method: "POST",
+          body: { requests: freezeRequests },
+        }).catch(() => {});
+      }
+    }
+    return { byTitle, bySheetId };
+  }
+
+  async function readGrid(spreadsheetToken, sheetId) {
+    const data = await req(
+      `/sheets/v2/spreadsheets/${encodeURIComponent(spreadsheetToken)}/values/${encodeURIComponent(sheetId)}?valueRenderOption=ToString`,
+    );
+    const raw = data?.valueRange?.values;
+    if (!Array.isArray(raw)) return [];
+    return raw.map((row) =>
+      Array.isArray(row)
+        ? row.map((cell) => {
+            if (cell === null || cell === undefined) return "";
+            if (typeof cell === "object") {
+              return typeof cell.text === "string" ? cell.text : JSON.stringify(cell);
+            }
+            return String(cell);
+          })
+        : [],
+    );
+  }
+
+  async function replaceGrid(spreadsheetToken, sheetId, values, prevSize = {}) {
+    const rawCols = Math.max(1, prevSize.cols || 0, ...values.map((r) => r.length));
+    const targetCols = Math.min(rawCols, MAX_FEISHU_COLS_PER_WRITE);
+    const targetRows = Math.max(values.length, prevSize.rows || 0);
+
+    const normalized = Array.from({ length: targetRows }, (_, r) => {
+      const src = values[r] || [];
+      return Array.from({ length: targetCols }, (__, c) =>
+        src[c] !== undefined && src[c] !== null ? src[c] : "",
+      );
+    });
+
+    const endColLetter = colIndexToLetter(targetCols - 1);
+    const enc = encodeURIComponent(spreadsheetToken);
+    for (let start = 0; start < normalized.length; start += MAX_FEISHU_ROWS_PER_WRITE) {
+      const chunk = normalized.slice(start, start + MAX_FEISHU_ROWS_PER_WRITE);
+      await req(`/sheets/v2/spreadsheets/${enc}/values`, {
+        method: "PUT",
+        body: {
+          valueRange: {
+            range: `${sheetId}!A${start + 1}:${endColLetter}${start + chunk.length}`,
+            values: chunk,
+          },
+        },
+      });
+    }
+  }
+
+  async function applyDropdown(spreadsheetToken, sheetId, rowCount) {
+    if (!sheetId) return;
+    const endRow = Math.min(Math.max(rowCount + 50, 100), 5000);
+    await req(`/sheets/v2/spreadsheets/${encodeURIComponent(spreadsheetToken)}/dataValidation`, {
+      method: "POST",
+      body: {
+        range: `${sheetId}!B2:B${endRow}`,
+        dataValidationType: "list",
+        dataValidation: {
+          conditionValues: VALID_STATUSES,
+          options: { multipleValues: false },
+        },
+      },
+    }).catch(() => {});
+  }
+
+  async function updateRegistrySheet(
+    spreadsheetId,
+    registry,
+    regSheetId,
+    { prevGrid, prevSize, isExisting = true, force = false, progress } = {},
+  ) {
+    if (!regSheetId) return;
+    const nextRegGrid = buildRegistryOverviewGrid(registry);
+    let currentGrid = prevGrid;
+    let currentSize = prevSize;
+    if (!currentGrid && isExisting) {
+      currentGrid = await readGrid(spreadsheetId, regSheetId).catch(() => []);
+      currentSize = measureGridSize(currentGrid);
+    }
+    if (!force && isExisting && currentGrid && gridsEqual(currentGrid, nextRegGrid)) {
+      return;
+    }
+    if (progress) progress("正在更新飞书电子表格配置表总目录页…");
+    await replaceGrid(spreadsheetId, regSheetId, nextRegGrid, currentSize || measureGridSize(currentGrid));
+  }
+
+  return {
+    req,
+    hostOrigin,
+    getMetadata,
+    ensureSheets,
+    readGrid,
+    replaceGrid,
+    applyDropdown,
+    updateRegistrySheet,
+  };
 }
 
 export async function extractFeishuSpreadsheetToken(
   input,
-  { accessToken = "", domain = "feishu", signal } = {},
+  { accessToken = "", domain = "feishu", fetchFn = globalThis.fetch, signal } = {},
 ) {
   const raw = String(input ?? "").trim();
   if (!raw) return "";
@@ -188,18 +335,17 @@ export async function extractFeishuSpreadsheetToken(
   const wikiMatch = raw.match(/\/wiki\/([a-zA-Z0-9_-]+)/);
   if (wikiMatch) {
     if (!accessToken) {
-      throw new Error("检测到飞书知识库 (/wiki/) 链接，请粘贴电子表格直链 (/sheets/...)，或先配置凭据以自动解析。");
+      throw new Error(
+        "检测到飞书知识库 (/wiki/) 链接，请粘贴电子表格直链 (/sheets/...)，或先配置凭据以自动解析。",
+      );
     }
+    const client = createFeishuClient({ accessToken, domain, fetchFn, signal });
     try {
-      const data = await feishuRequest(
-        accessToken,
+      const data = await client.req(
         `/wiki/v2/spaces/get_node?token=${encodeURIComponent(wikiMatch[1])}`,
-        { domain, signal },
       );
       const node = data?.node;
-      if (node?.obj_type === "sheet" && node?.obj_token) {
-        return node.obj_token;
-      }
+      if (node?.obj_type === "sheet" && node?.obj_token) return node.obj_token;
       throw new Error(`该知识库节点类型为 ${node?.obj_type || "未知"}，不是飞书电子表格 (sheet)。`);
     } catch (err) {
       throw new Error(
@@ -223,15 +369,12 @@ function resolveMemberType(account) {
 export async function createFeishuSpreadsheet(
   accessToken,
   title,
-  { domain = "feishu", ownerAccount = "", signal } = {},
+  { domain = "feishu", ownerAccount = "", fetchFn = globalThis.fetch, signal } = {},
 ) {
-  const created = await feishuRequest(accessToken, "/sheets/v3/spreadsheets", {
-    domain,
+  const client = createFeishuClient({ accessToken, domain, fetchFn, signal });
+  const created = await client.req("/sheets/v3/spreadsheets", {
     method: "POST",
-    body: {
-      title: title || "OhMyGame 游戏玩法配置表",
-    },
-    signal,
+    body: { title: title || "OhMyGame 游戏玩法配置表" },
   });
 
   const sp = created?.spreadsheet || created;
@@ -240,82 +383,60 @@ export async function createFeishuSpreadsheet(
     throw new Error("飞书创建电子表格成功但未返回 spreadsheet_token。");
   }
 
-  const baseUrl = (sp.url ? String(sp.url).split("?")[0] : "") || `https://${domain === "lark" ? "larksuite.com" : "feishu.cn"}/sheets/${spreadsheetId}`;
+  const enc = encodeURIComponent(spreadsheetId);
+  const baseUrl =
+    (sp.url ? String(sp.url).split("?")[0] : "") || `${client.hostOrigin}/sheets/${spreadsheetId}`;
 
-  // Query initial sheet tab and rename + freeze it as _Registry
   let registrySheetGid = null;
   try {
-    const queryData = await feishuRequest(
-      accessToken,
-      `/sheets/v3/spreadsheets/${encodeURIComponent(spreadsheetId)}/sheets/query`,
-      { domain, signal },
-    );
+    const queryData = await client.req(`/sheets/v3/spreadsheets/${enc}/sheets/query`);
     const firstSheet = queryData?.sheets?.[0];
     if (firstSheet?.sheet_id) {
       registrySheetGid = firstSheet.sheet_id;
-      await feishuRequest(
-        accessToken,
-        `/sheets/v2/spreadsheets/${encodeURIComponent(spreadsheetId)}/sheets_batch_update`,
-        {
-          domain,
-          method: "POST",
-          body: {
-            requests: [
-              {
-                updateSheet: {
-                  properties: {
-                    sheetId: firstSheet.sheet_id,
-                    title: sanitizeFeishuSheetTitle(REGISTRY_SHEET_TITLE),
-                    frozenRowCount: 1,
-                  },
+      await client.req(`/sheets/v2/spreadsheets/${enc}/sheets_batch_update`, {
+        method: "POST",
+        body: {
+          requests: [
+            {
+              updateSheet: {
+                properties: {
+                  sheetId: firstSheet.sheet_id,
+                  title: sanitizeFeishuSheetTitle(REGISTRY_SHEET_TITLE),
+                  frozenRowCount: 1,
                 },
               },
-            ],
-          },
-          signal,
+            },
+          ],
         },
-      );
+      });
     }
   } catch {
-    // Non-fatal: sync step will create _Registry tab if rename fails
+    // Non-fatal: sync step creates _Registry if rename fails
   }
 
-  // Best-effort collaborator & link-sharing setup so the human user can immediately view & edit
   const warnings = [];
   try {
-    await feishuRequest(
-      accessToken,
-      `/drive/v1/permissions/${encodeURIComponent(spreadsheetId)}/public?type=sheet`,
-      {
-        domain,
-        method: "PATCH",
-        body: {
-          link_share_entity: "tenant_editable",
-        },
-        signal,
-      },
-    );
+    await client.req(`/drive/v1/permissions/${enc}/public?type=sheet`, {
+      method: "PATCH",
+      body: { link_share_entity: "tenant_editable" },
+    });
   } catch (err) {
-    warnings.push(`未能自动开启团队链接可编辑权限（不影响表格链接生成，如需自动授权请在飞书开放平台开通 drive:drive 权限）：${err.message}`);
+    warnings.push(
+      `未能自动开启团队链接可编辑权限（不影响表格链接生成，如需自动授权请在飞书开放平台开通 drive:drive 权限）：${err.message}`,
+    );
   }
 
   const member = resolveMemberType(ownerAccount);
   if (member) {
     try {
-      await feishuRequest(
-        accessToken,
-        `/drive/v1/permissions/${encodeURIComponent(spreadsheetId)}/members?type=sheet&need_notification=false`,
-        {
-          domain,
-          method: "POST",
-          body: {
-            member_type: member.memberType,
-            member_id: member.memberId,
-            perm: "full_access",
-          },
-          signal,
+      await client.req(`/drive/v1/permissions/${enc}/members?type=sheet&need_notification=false`, {
+        method: "POST",
+        body: {
+          member_type: member.memberType,
+          member_id: member.memberId,
+          perm: "full_access",
         },
-      );
+      });
     } catch (err) {
       warnings.push(`未能自动添加协作者 (${member.memberId})：${err.message}`);
     }
@@ -334,103 +455,9 @@ export async function createFeishuSpreadsheet(
 export async function getFeishuSpreadsheetMetadata(
   accessToken,
   spreadsheetToken,
-  { domain = "feishu", signal } = {},
+  { domain = "feishu", fetchFn = globalThis.fetch, signal } = {},
 ) {
-  const [infoData, sheetsData] = await Promise.all([
-    feishuRequest(accessToken, `/sheets/v3/spreadsheets/${encodeURIComponent(spreadsheetToken)}`, {
-      domain,
-      signal,
-    }),
-    feishuRequest(
-      accessToken,
-      `/sheets/v3/spreadsheets/${encodeURIComponent(spreadsheetToken)}/sheets/query`,
-      { domain, signal },
-    ),
-  ]);
-
-  const sp = infoData?.spreadsheet || infoData || {};
-  const baseUrl =
-    (sp.url ? String(sp.url).split("?")[0] : "") ||
-    `https://${domain === "lark" ? "larksuite.com" : "feishu.cn"}/sheets/${spreadsheetToken}`;
-
-  const sheets = (sheetsData?.sheets || []).map((s) => ({
-    sheetId: s.sheet_id,
-    title: s.title || "",
-    index: s.index ?? 0,
-    rowCount: s.grid_properties?.row_count ?? 200,
-    columnCount: s.grid_properties?.column_count ?? 26,
-  }));
-
-  return {
-    spreadsheetId: spreadsheetToken,
-    title: sp.title || "",
-    baseUrl,
-    sheets,
-  };
-}
-
-async function ensureFeishuSheetsExist(
-  accessToken,
-  spreadsheetToken,
-  desiredTabs,
-  existingMeta,
-  { domain = "feishu", signal } = {},
-) {
-  const byTitle = new Map(existingMeta.sheets.map((s) => [s.title, s.sheetId]));
-  const bySheetId = new Map(existingMeta.sheets.map((s) => [s.sheetId, s]));
-  const requests = [];
-
-  for (const item of desiredTabs) {
-    const rawTitle = typeof item === "string" ? item : item.title;
-    const knownGid = typeof item === "object" && item ? item.sheetGid : null;
-    if (knownGid && bySheetId.has(knownGid)) {
-      continue;
-    }
-    const title = sanitizeFeishuSheetTitle(rawTitle);
-    if (!byTitle.has(title)) {
-      requests.push({
-        addSheet: {
-          properties: { title },
-        },
-      });
-    }
-  }
-
-  if (requests.length > 0) {
-    const resp = await feishuRequest(
-      accessToken,
-      `/sheets/v2/spreadsheets/${encodeURIComponent(spreadsheetToken)}/sheets_batch_update`,
-      { domain, method: "POST", body: { requests }, signal },
-    );
-    const freezeRequests = [];
-    for (const reply of resp?.replies || []) {
-      const props = reply?.addSheet?.properties;
-      const sheetId = props?.sheetId || props?.sheet_id;
-      if (props?.title && sheetId) {
-        byTitle.set(props.title, sheetId);
-        bySheetId.set(sheetId, { sheetId, title: props.title });
-        freezeRequests.push({
-          updateSheet: {
-            properties: {
-              sheetId,
-              frozenRowCount: 1,
-            },
-          },
-        });
-      }
-    }
-    if (freezeRequests.length > 0) {
-      await feishuRequest(
-        accessToken,
-        `/sheets/v2/spreadsheets/${encodeURIComponent(spreadsheetToken)}/sheets_batch_update`,
-        { domain, method: "POST", body: { requests: freezeRequests }, signal },
-      ).catch(() => {
-        // Non-fatal
-      });
-    }
-  }
-
-  return { byTitle, bySheetId };
+  return createFeishuClient({ accessToken, domain, fetchFn, signal }).getMetadata(spreadsheetToken);
 }
 
 function parseTabTitleParts(rawTabTitle, existingTableIds) {
@@ -449,107 +476,6 @@ function parseTabTitleParts(rawTabTitle, existingTableIds) {
   return { tableId: uniqueId, parsedTitle: baseTitle || uniqueId };
 }
 
-async function readFeishuSheetGrid(
-  accessToken,
-  spreadsheetToken,
-  sheetId,
-  { domain = "feishu", signal } = {},
-) {
-  const data = await feishuRequest(
-    accessToken,
-    `/sheets/v2/spreadsheets/${encodeURIComponent(spreadsheetToken)}/values/${encodeURIComponent(sheetId)}?valueRenderOption=ToString`,
-    { domain, signal },
-  );
-  const raw = data?.valueRange?.values;
-  if (!Array.isArray(raw)) return [];
-  return raw.map((row) =>
-    Array.isArray(row)
-      ? row.map((cell) => {
-          if (cell === null || cell === undefined) return "";
-          if (typeof cell === "object") {
-            if (typeof cell.text === "string") return cell.text;
-            return JSON.stringify(cell);
-          }
-          return String(cell);
-        })
-      : [],
-  );
-}
-
-async function replaceFeishuSheetGrid(
-  accessToken,
-  spreadsheetToken,
-  sheetId,
-  values,
-  { domain = "feishu", prevRowsCount = 0, prevColsCount = 0, signal } = {},
-) {
-  const rawCols = Math.max(1, prevColsCount, ...values.map((r) => r.length));
-  const targetCols = Math.min(rawCols, MAX_FEISHU_COLS_PER_WRITE);
-  const targetRows = Math.max(values.length, prevRowsCount);
-
-  const normalized = [];
-  for (let r = 0; r < targetRows; r++) {
-    const src = values[r] || [];
-    const row = new Array(targetCols);
-    for (let c = 0; c < targetCols; c++) {
-      row[c] = src[c] !== undefined && src[c] !== null ? src[c] : "";
-    }
-    normalized.push(row);
-  }
-
-  const endColLetter = colIndexToLetter(targetCols - 1);
-  for (let start = 0; start < normalized.length; start += MAX_FEISHU_ROWS_PER_WRITE) {
-    const chunk = normalized.slice(start, start + MAX_FEISHU_ROWS_PER_WRITE);
-    const startRowNum = start + 1;
-    const endRowNum = start + chunk.length;
-    await feishuRequest(
-      accessToken,
-      `/sheets/v2/spreadsheets/${encodeURIComponent(spreadsheetToken)}/values`,
-      {
-        domain,
-        method: "PUT",
-        body: {
-          valueRange: {
-            range: `${sheetId}!A${startRowNum}:${endColLetter}${endRowNum}`,
-            values: chunk,
-          },
-        },
-        signal,
-      },
-    );
-  }
-}
-
-async function applyFeishuStatusDropdown(
-  accessToken,
-  spreadsheetToken,
-  sheetId,
-  rowCount,
-  { domain = "feishu", signal } = {},
-) {
-  if (!sheetId) return;
-  const endRow = Math.min(Math.max(rowCount + 50, 100), 5000);
-  await feishuRequest(
-    accessToken,
-    `/sheets/v2/spreadsheets/${encodeURIComponent(spreadsheetToken)}/dataValidation`,
-    {
-      domain,
-      method: "POST",
-      body: {
-        range: `${sheetId}!B2:B${endRow}`,
-        dataValidationType: "list",
-        dataValidation: {
-          conditionValues: VALID_STATUSES,
-          options: { multipleValues: false },
-        },
-      },
-      signal,
-    },
-  ).catch(() => {
-    // Non-fatal validation rule
-  });
-}
-
 export async function syncProjectWithFeishuSheets({
   projectFolder,
   accessToken,
@@ -557,9 +483,11 @@ export async function syncProjectWithFeishuSheets({
   defaultSpreadsheetUrl = "",
   direction = "both",
   targetTableId = "",
+  fetchFn = globalThis.fetch,
   progress,
   signal,
 }) {
+  const client = createFeishuClient({ accessToken, domain, fetchFn, signal });
   const registry = await loadRegistry(projectFolder);
   let spreadsheetId = registry.spreadsheetId;
 
@@ -567,6 +495,7 @@ export async function syncProjectWithFeishuSheets({
     spreadsheetId = await extractFeishuSpreadsheetToken(defaultSpreadsheetUrl, {
       accessToken,
       domain,
+      fetchFn,
       signal,
     });
     registry.spreadsheetId = spreadsheetId;
@@ -579,7 +508,7 @@ export async function syncProjectWithFeishuSheets({
   }
 
   if (progress) progress("正在读取飞书电子表格元数据…");
-  const meta = await getFeishuSpreadsheetMetadata(accessToken, spreadsheetId, { domain, signal });
+  const meta = await client.getMetadata(spreadsheetId);
   registry.spreadsheetTitle = meta.title || registry.spreadsheetTitle;
   registry.spreadsheetBaseUrl = meta.baseUrl || registry.spreadsheetBaseUrl;
 
@@ -590,12 +519,10 @@ export async function syncProjectWithFeishuSheets({
   let parsedRemoteRegistry = { byTableId: new Map(), bySheetGid: new Map() };
   const existingGridSizeBySheetId = new Map();
   const existingRemoteGridBySheetId = new Map();
+  const writtenTableIds = new Set();
 
   if ((direction === "pull" || direction === "both") && existingRegSheet) {
-    const regGrid = await readFeishuSheetGrid(accessToken, spreadsheetId, existingRegSheet.sheetId, {
-      domain,
-      signal,
-    }).catch(() => []);
+    const regGrid = await client.readGrid(spreadsheetId, existingRegSheet.sheetId).catch(() => []);
     existingRemoteGridBySheetId.set(existingRegSheet.sheetId, regGrid);
     existingGridSizeBySheetId.set(existingRegSheet.sheetId, measureGridSize(regGrid));
     parsedRemoteRegistry = parseRegistryOverviewGrid(regGrid);
@@ -603,9 +530,7 @@ export async function syncProjectWithFeishuSheets({
 
   // Discover brand-new sub-sheets created directly in Feishu when syncing all tables
   if ((direction === "pull" || direction === "both") && !targetTableId) {
-    const knownSheetIds = new Set(
-      registry.tables.map((t) => t.sheetGid).filter(Boolean),
-    );
+    const knownSheetIds = new Set(registry.tables.map((t) => t.sheetGid).filter(Boolean));
     const knownTabTitles = new Set(
       registry.tables.map((t) =>
         sanitizeFeishuSheetTitle(t.sheetName || `${t.title} (${t.tableId})`),
@@ -624,23 +549,17 @@ export async function syncProjectWithFeishuSheets({
     const fetchedUnknown = await mapWithConcurrency(
       unknownSheets,
       DEFAULT_SYNC_CONCURRENCY,
-      async (remoteSheet) => {
-        const grid = await readFeishuSheetGrid(accessToken, spreadsheetId, remoteSheet.sheetId, {
-          domain,
-          signal,
-        }).catch(() => []);
-        return { remoteSheet, grid };
-      },
+      async (remoteSheet) => ({
+        remoteSheet,
+        grid: await client.readGrid(spreadsheetId, remoteSheet.sheetId).catch(() => []),
+      }),
       signal,
     );
 
     for (const { remoteSheet, grid } of fetchedUnknown) {
       const regEntry = parsedRemoteRegistry.bySheetGid.get(remoteSheet.sheetId);
       const hasContent = grid.some((row) => row.some((cell) => String(cell || "").trim() !== ""));
-      const isDefaultBlankTab = /^(Sheet\d+|工作表\d+)$/i.test(remoteSheet.title);
-      if (isDefaultBlankTab && !hasContent && !regEntry) {
-        continue;
-      }
+      if (/^(Sheet\d+|工作表\d+)$/i.test(remoteSheet.title) && !hasContent && !regEntry) continue;
 
       const parsed = parseTabTitleParts(remoteSheet.title, existingTableIds);
       const tableId =
@@ -649,10 +568,7 @@ export async function syncProjectWithFeishuSheets({
           : parsed.tableId;
       existingTableIds.add(tableId);
 
-      const title = resolveChineseTableTitle(
-        tableId,
-        regEntry?.title || parsed.parsedTitle,
-      );
+      const title = resolveChineseTableTitle(tableId, regEntry?.title || parsed.parsedTitle);
       const tableDoc = {
         tableId,
         title: title || tableId,
@@ -671,6 +587,7 @@ export async function syncProjectWithFeishuSheets({
         mergeSheetGridIntoTable(tableDoc, grid);
       }
       await saveTableAndRegistry(projectFolder, tableDoc, registry);
+      writtenTableIds.add(tableDoc.tableId);
     }
   }
 
@@ -690,12 +607,10 @@ export async function syncProjectWithFeishuSheets({
   ];
 
   const existingIdSet = new Set(meta.sheets.map((s) => s.sheetId));
-  const { byTitle: sheetIdByTitle, bySheetId } = await ensureFeishuSheetsExist(
-    accessToken,
+  const { byTitle: sheetIdByTitle, bySheetId } = await client.ensureSheets(
     spreadsheetId,
     desiredTabs,
     meta,
-    { domain, signal },
   );
 
   registry.registrySheetGid =
@@ -723,23 +638,15 @@ export async function syncProjectWithFeishuSheets({
     for (const summary of tablesToSync) {
       const tableDoc = await loadTable(projectFolder, summary.tableId);
       if (!tableDoc) continue;
-
       const beforeSig = tableSnapshotSignature(tableDoc);
-
       const regEntry =
         parsedRemoteRegistry.byTableId.get(tableDoc.tableId) ||
         (tableDoc.sheetGid ? parsedRemoteRegistry.bySheetGid.get(tableDoc.sheetGid) : null);
       if (regEntry) {
-        if (regEntry.title && /[\u4e00-\u9fa5]/.test(regEntry.title)) {
-          tableDoc.title = regEntry.title;
-        }
-        if (regEntry.category) {
-          tableDoc.category = regEntry.category;
-        }
+        if (regEntry.title && /[\u4e00-\u9fa5]/.test(regEntry.title)) tableDoc.title = regEntry.title;
+        if (regEntry.category) tableDoc.category = regEntry.category;
       }
-
-      const sheetId = resolveSheetTarget(tableDoc);
-      pullEntries.push({ tableDoc, sheetId, beforeSig });
+      pullEntries.push({ tableDoc, sheetId: resolveSheetTarget(tableDoc), beforeSig });
     }
 
     const toFetchPull = pullEntries.filter(
@@ -752,14 +659,10 @@ export async function syncProjectWithFeishuSheets({
     await mapWithConcurrency(
       toFetchPull,
       DEFAULT_SYNC_CONCURRENCY,
-      async ({ tableDoc, sheetId }) => {
-        const grid = await readFeishuSheetGrid(accessToken, spreadsheetId, sheetId, {
-          domain,
-          signal,
-        });
+      async ({ sheetId }) => {
+        const grid = await client.readGrid(spreadsheetId, sheetId);
         existingRemoteGridBySheetId.set(sheetId, grid);
         existingGridSizeBySheetId.set(sheetId, measureGridSize(grid));
-        return { tableDoc, grid };
       },
       signal,
     );
@@ -771,6 +674,7 @@ export async function syncProjectWithFeishuSheets({
       }
       if (tableSnapshotSignature(tableDoc) !== beforeSig) {
         await saveTableAndRegistry(projectFolder, tableDoc, registry);
+        writtenTableIds.add(tableDoc.tableId);
       }
     }
   }
@@ -803,10 +707,7 @@ export async function syncProjectWithFeishuSheets({
         toPrefetchPush,
         DEFAULT_SYNC_CONCURRENCY,
         async ({ sheetId }) => {
-          const oldGrid = await readFeishuSheetGrid(accessToken, spreadsheetId, sheetId, {
-            domain,
-            signal,
-          }).catch(() => []);
+          const oldGrid = await client.readGrid(spreadsheetId, sheetId).catch(() => []);
           existingRemoteGridBySheetId.set(sheetId, oldGrid);
           existingGridSizeBySheetId.set(sheetId, measureGridSize(oldGrid));
         },
@@ -817,12 +718,12 @@ export async function syncProjectWithFeishuSheets({
     const dirtyEntries = [];
     for (const entry of pushEntries) {
       const { tableDoc, sheetId, nextGrid, metaChanged } = entry;
-      const isExistingSheet = existingIdSet.has(sheetId);
       const remoteGrid = existingRemoteGridBySheetId.get(sheetId);
-      if (isExistingSheet && remoteGrid && gridsEqual(remoteGrid, nextGrid)) {
+      if (existingIdSet.has(sheetId) && remoteGrid && gridsEqual(remoteGrid, nextGrid)) {
         skippedTables++;
         if (metaChanged) {
           await saveTableAndRegistry(projectFolder, tableDoc, registry);
+          writtenTableIds.add(tableDoc.tableId);
         }
         continue;
       }
@@ -836,20 +737,13 @@ export async function syncProjectWithFeishuSheets({
       dirtyEntries,
       DEFAULT_SYNC_CONCURRENCY,
       async ({ tableDoc, sheetId, nextGrid }) => {
-        const prevSize = existingGridSizeBySheetId.get(sheetId);
-        await replaceFeishuSheetGrid(accessToken, spreadsheetId, sheetId, nextGrid, {
-          domain,
-          prevRowsCount: prevSize?.rows || 0,
-          prevColsCount: prevSize?.cols || 0,
-          signal,
-        });
-        await applyFeishuStatusDropdown(
-          accessToken,
+        await client.replaceGrid(
           spreadsheetId,
           sheetId,
-          tableDoc.rows.length,
-          { domain, signal },
+          nextGrid,
+          existingGridSizeBySheetId.get(sheetId),
         );
+        await client.applyDropdown(spreadsheetId, sheetId, tableDoc.rows.length);
       },
       signal,
     );
@@ -857,31 +751,16 @@ export async function syncProjectWithFeishuSheets({
     pushedTables = dirtyEntries.length;
     for (const { tableDoc } of dirtyEntries) {
       await saveTableAndRegistry(projectFolder, tableDoc, registry);
+      writtenTableIds.add(tableDoc.tableId);
     }
 
     const regSheetId = registry.registrySheetGid;
-    if (regSheetId) {
-      const nextRegGrid = buildRegistryOverviewGrid(registry);
-      let prevRegGrid = existingRemoteGridBySheetId.get(regSheetId);
-      let prevRegSize = existingGridSizeBySheetId.get(regSheetId);
-      if (!prevRegGrid && existingIdSet.has(regSheetId)) {
-        prevRegGrid = await readFeishuSheetGrid(accessToken, spreadsheetId, regSheetId, {
-          domain,
-          signal,
-        }).catch(() => []);
-        prevRegSize = measureGridSize(prevRegGrid);
-      }
-
-      if (!existingIdSet.has(regSheetId) || !prevRegGrid || !gridsEqual(prevRegGrid, nextRegGrid)) {
-        if (progress) progress("正在更新飞书电子表格配置表总目录页…");
-        await replaceFeishuSheetGrid(accessToken, spreadsheetId, regSheetId, nextRegGrid, {
-          domain,
-          prevRowsCount: prevRegSize?.rows || 0,
-          prevColsCount: prevRegSize?.cols || 0,
-          signal,
-        });
-      }
-    }
+    await client.updateRegistrySheet(spreadsheetId, registry, regSheetId, {
+      prevGrid: regSheetId ? existingRemoteGridBySheetId.get(regSheetId) : undefined,
+      prevSize: regSheetId ? existingGridSizeBySheetId.get(regSheetId) : undefined,
+      isExisting: Boolean(regSheetId && existingIdSet.has(regSheetId)),
+      progress,
+    });
   }
 
   registry.lastSyncedAt = new Date().toISOString();
@@ -894,6 +773,7 @@ export async function syncProjectWithFeishuSheets({
     spreadsheetTitle: registry.spreadsheetTitle,
     spreadsheetUrl: registry.spreadsheetUrl,
     tables: registry.tables,
+    writtenTableIds: [...writtenTableIds],
     stats: {
       concurrency: DEFAULT_SYNC_CONCURRENCY,
       pushedTables,
@@ -906,9 +786,11 @@ export async function resetFeishuSubSheets({
   projectFolder,
   accessToken,
   domain = "feishu",
+  fetchFn = globalThis.fetch,
   progress,
   signal,
 }) {
+  const client = createFeishuClient({ accessToken, domain, fetchFn, signal });
   const registry = await loadRegistry(projectFolder);
   const spreadsheetId = registry.spreadsheetId;
   if (!spreadsheetId) {
@@ -916,19 +798,16 @@ export async function resetFeishuSubSheets({
   }
 
   if (progress) progress("正在清空飞书总表下的旧子表…");
-  const meta = await getFeishuSpreadsheetMetadata(accessToken, spreadsheetId, { domain, signal });
+  const meta = await client.getMetadata(spreadsheetId);
   registry.spreadsheetTitle = meta.title || registry.spreadsheetTitle;
   registry.spreadsheetBaseUrl = meta.baseUrl || registry.spreadsheetBaseUrl;
 
   const regTabTitle = sanitizeFeishuSheetTitle(REGISTRY_SHEET_TITLE);
-  const { byTitle, bySheetId } = await ensureFeishuSheetsExist(
-    accessToken,
+  const { byTitle, bySheetId } = await client.ensureSheets(
     spreadsheetId,
     [{ title: REGISTRY_SHEET_TITLE, sheetGid: registry.registrySheetGid }],
     meta,
-    { domain, signal },
   );
-
   const regSheetId =
     (registry.registrySheetGid && bySheetId.has(registry.registrySheetGid)
       ? registry.registrySheetGid
@@ -936,43 +815,20 @@ export async function resetFeishuSubSheets({
 
   registry.registrySheetGid = regSheetId ?? null;
 
-  const toDelete = meta.sheets
-    .map((s) => s.sheetId)
-    .filter((id) => id && id !== regSheetId);
-
+  const toDelete = meta.sheets.map((s) => s.sheetId).filter((id) => id && id !== regSheetId);
   if (toDelete.length > 0) {
-    await feishuRequest(
-      accessToken,
-      `/sheets/v2/spreadsheets/${encodeURIComponent(spreadsheetId)}/sheets_batch_update`,
-      {
-        domain,
-        method: "POST",
-        body: {
-          requests: toDelete.map((sheetId) => ({ deleteSheet: { sheetId } })),
-        },
-        signal,
-      },
-    );
+    await client.req(`/sheets/v2/spreadsheets/${encodeURIComponent(spreadsheetId)}/sheets_batch_update`, {
+      method: "POST",
+      body: { requests: toDelete.map((sheetId) => ({ deleteSheet: { sheetId } })) },
+    });
   }
 
-  if (regSheetId) {
-    const prevRegGrid = await readFeishuSheetGrid(accessToken, spreadsheetId, regSheetId, {
-      domain,
-      signal,
-    }).catch(() => []);
-    await replaceFeishuSheetGrid(
-      accessToken,
-      spreadsheetId,
-      regSheetId,
-      buildRegistryOverviewGrid({ ...registry, tables: [] }),
-      {
-        domain,
-        prevRowsCount: prevRegGrid.length,
-        prevColsCount: prevRegGrid.reduce((m, r) => Math.max(m, r.length), 0),
-        signal,
-      },
-    );
-  }
+  await client.updateRegistrySheet(
+    spreadsheetId,
+    { ...registry, tables: [] },
+    regSheetId,
+    { isExisting: true, force: true },
+  );
 
   registry.lastSyncedAt = new Date().toISOString();
   await saveRegistry(projectFolder, registry);

@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 export const VALID_STATUSES = ["新增", "有更新", "已实现", "规划中"];
+export const TABLE_ID_RE = /^[a-z][a-z0-9_]{1,48}$/;
 
 export const LOCKED_COLUMNS = [
   {
@@ -32,12 +33,19 @@ function registryPath(projectFolder) {
   return path.join(configRoot(projectFolder), "registry.json");
 }
 
+export function assertValidTableId(tableId) {
+  if (typeof tableId !== "string" || !TABLE_ID_RE.test(tableId)) {
+    throw new Error(`Invalid tableId "${String(tableId ?? "")}": must match ${TABLE_ID_RE}`);
+  }
+  return tableId;
+}
+
 function tablePath(projectFolder, tableId) {
-  return path.join(configRoot(projectFolder), "tables", `${tableId}.json`);
+  return path.join(configRoot(projectFolder), "tables", `${assertValidTableId(tableId)}.json`);
 }
 
 function runtimePath(projectFolder, tableId) {
-  return path.join(configRoot(projectFolder), "runtime", `${tableId}.json`);
+  return path.join(configRoot(projectFolder), "runtime", `${assertValidTableId(tableId)}.json`);
 }
 
 async function readJsonSafe(filePath, fallback) {
@@ -401,7 +409,9 @@ export async function loadTable(projectFolder, tableId) {
 }
 
 export async function saveTableAndRegistry(projectFolder, tableDoc, registryOverride = null) {
+  assertValidTableId(tableDoc.tableId);
   tableDoc.title = resolveChineseTableTitle(tableDoc.tableId, tableDoc.title) || tableDoc.tableId;
+  tableDoc.sheetName = tableDoc.sheetName || `${tableDoc.title} (${tableDoc.tableId})`;
   tableDoc.columns = normalizeColumns(tableDoc.columns);
   tableDoc.implementedSnapshots = tableDoc.implementedSnapshots || {};
   tableDoc.rows = Array.isArray(tableDoc.rows) ? tableDoc.rows : [];
@@ -423,14 +433,12 @@ export async function saveTableAndRegistry(projectFolder, tableDoc, registryOver
 
   const registry = registryOverride ?? (await loadRegistry(projectFolder));
   const counts = computeRowCounts(tableDoc.rows);
-  const sheetName = tableDoc.sheetName || `${tableDoc.title} (${tableDoc.tableId})`;
-  tableDoc.sheetName = sheetName;
   const summary = {
     tableId: tableDoc.tableId,
     title: tableDoc.title,
     category: tableDoc.category || "通用模块",
     description: tableDoc.description || "",
-    sheetName,
+    sheetName: tableDoc.sheetName,
     sheetGid: tableDoc.sheetGid ?? null,
     sheetUrl: buildSheetUrl(registry.spreadsheetId, tableDoc.sheetGid, {
       baseUrl: registry.spreadsheetBaseUrl,
@@ -484,27 +492,19 @@ export async function planOrUpdateTables(projectFolder, tablesInput) {
       ? mergeColumnLists(existing.columns, item.columns || [])
       : normalizeColumns(item.columns || []);
 
-    const resolvedTitle = resolveChineseTableTitle(
-      item.tableId,
-      item.title || existing?.title || "",
-    );
     const tableDoc = existing || {
       tableId: item.tableId,
-      title: resolvedTitle || item.tableId,
+      title: item.title || item.tableId,
       category: item.category,
       description: item.description || "",
-      sheetName: `${resolvedTitle || item.tableId} (${item.tableId})`,
+      sheetName: "",
       sheetGid: null,
       columns: mergedColumns,
       rows: [],
       implementedSnapshots: {},
     };
 
-    if (item.title) {
-      tableDoc.title = resolveChineseTableTitle(item.tableId, item.title);
-    } else {
-      tableDoc.title = resolveChineseTableTitle(item.tableId, tableDoc.title);
-    }
+    if (item.title) tableDoc.title = item.title;
     tableDoc.category = item.category || tableDoc.category;
     if (item.description !== undefined) tableDoc.description = item.description;
     tableDoc.columns = mergedColumns;
